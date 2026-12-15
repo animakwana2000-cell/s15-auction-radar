@@ -1,0 +1,47 @@
+# Hourly S15 Auction Radar sweep on GitHub's computers, published to GitHub Pages.
+# The cache folder (seen listings, translations, photos) carries over between runs
+# through GitHub's cache, so nothing is committed each hour.
+name: Radar sweep
+on:
+  schedule:
+    - cron: "17 * * * *"   # every hour at :17 (GitHub can start it a few minutes late)
+  workflow_dispatch:        # "Run workflow" button for a manual sweep
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: radar-sweep
+  cancel-in-progress: false
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Restore last run's cache
+        uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: radar-${{ github.run_id }}
+          restore-keys: radar-
+      - name: Sweep Yahoo Auctions
+        run: python scrape.py
+      - name: Save cache for next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: cache
+          key: radar-${{ github.run_id }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
