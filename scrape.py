@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
-"""S15 Auction Radar scraper.
+"""JDM Auction Radar scraper (one radar per car in cars.py).
 
-Pulls S15 / SR20 part listings from Yahoo! Auctions Japan (the marketplace that
+Pulls part listings for each car from Yahoo! Auctions Japan (the marketplace that
 Buyee, ZenMarket and JDirect all proxy), translates titles to English, converts
 JPY to USD, tags each listing, and writes site/listings.json plus thumbnail
-sprite sheets in site/thumbs/. Run hourly by launchd (see run.sh).
+sprite sheets in site/thumbs/. Run hourly by GitHub Actions.
+
+Each run sweeps every car, S15 first, then the cars whose data is oldest, so a
+run that gets cut short catches up the next hour. Finished data per
+car lives in cache/out/ (carried between runs); every run copies all of it into
+site/data/ and writes site/cars.json for the picker.
+
+  python scrape.py            S15 + the stalest cars
+  python scrape.py --all      every car (first fill)
+  python scrape.py --cars s15,r34
 """
-import json, os, re, sys, time, unicodedata, urllib.parse, urllib.request
+import json, os, re, shutil, sys, time, unicodedata, urllib.parse, urllib.request
+from cars import CARS, FITS, queries as car_queries
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
@@ -15,6 +25,10 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(ROOT, "site")
 CACHE = os.path.join(ROOT, "cache")
 IMGC = os.path.join(CACHE, "img")
+OUT = os.path.join(CACHE, "out")
+SEEN = os.path.join(CACHE, "seen")
+RUN_BUDGET = 40 * 60  # seconds of updating per run; GitHub stops the job at 55 min
+BATCH = 999  # every car, every hour; stalest data first
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
 # (search query, default group). Body kits and SR20 first: they're the priority.
@@ -26,13 +40,13 @@ QUERIES = [
     ("S15 オーバーフェンダー", "aero"), ("S15 フェンダー", "aero"),
     ("S15 GTウイング", "aero"), ("S15 リアウイング", "aero"),
     ("S15 ヘッドライト", "aero"), ("S15 テールランプ", "aero"),
-    ("SR20DET タービン", "sr20"), ("SR20 インタークーラー", "sr20"),
-    ("SR20 カムシャフト", "sr20"), ("SR20 インジェクター", "sr20"),
-    ("SR20 エキマニ", "sr20"), ("SR20 アクチュエーター", "sr20"),
-    ("SR20 ECU", "sr20"), ("S15 コンピューター", "sr20"),
-    ("S15 マフラー", "sr20"), ("SR20 ラジエーター", "sr20"),
-    ("SR20 オイルクーラー", "sr20"), ("SR20DET エンジン", "sr20"),
-    ("SR20 燃料ポンプ", "sr20"), ("SR20 サクション", "sr20"),
+    ("SR20DET タービン", "engine"), ("SR20 インタークーラー", "engine"),
+    ("SR20 カムシャフト", "engine"), ("SR20 インジェクター", "engine"),
+    ("SR20 エキマニ", "engine"), ("SR20 アクチュエーター", "engine"),
+    ("SR20 ECU", "engine"), ("S15 コンピューター", "engine"),
+    ("S15 マフラー", "engine"), ("SR20 ラジエーター", "engine"),
+    ("SR20 オイルクーラー", "engine"), ("SR20DET エンジン", "engine"),
+    ("SR20 燃料ポンプ", "engine"), ("SR20 サクション", "engine"),
     ("S15 車高調", "chassis"), ("S15 キャンバー", "chassis"),
     ("S15 アーム", "chassis"), ("S15 ドライブシャフト", "chassis"),
     ("S15 LSD", "chassis"), ("S15 クラッチ", "chassis"),
@@ -52,17 +66,17 @@ PARTS = [
     ("canard", "Canards / splitter", "aero", ["カナード", "スプリッター"]),
     ("lights", "Lights", "aero", ["ヘッドライト", "ヘッドランプ", "テールランプ", "テールライト", "フォグ", "ウインカー", "テールレンズ"]),
     ("mirror", "Mirrors", "aero", ["ミラー"]),
-    ("turbo", "Turbo", "sr20", ["タービン", "ターボ", "turbo", "t517z", "t518z", "tdo6", "td06", "to4", "gt28", "gt2860", "gt2871", "gtx"]),
-    ("ic", "Intercooler / piping", "sr20", ["インタークーラー", "パイピング"]),
-    ("exhaust", "Exhaust", "sr20", ["マフラー", "フロントパイプ", "触媒", "キャタライザー", "センターパイプ", "マフラーアウトレット", "テールパイプ"]),
-    ("manifold", "Manifolds", "sr20", ["エキマニ", "エキゾーストマニホールド", "インマニ", "インテークマニホールド", "サージタンク"]),
-    ("cams", "Cams / valvetrain", "sr20", ["カムシャフト", "カム", "バルブスプリング", "ハイカム"]),
-    ("fuel", "Injectors / fuel", "sr20", ["インジェクター", "燃料ポンプ", "フューエルポンプ", "燃圧", "フューエル"]),
-    ("ecu", "ECU / electronics", "sr20", ["ecu", "コンピューター", "コンピュータ", "cpu", "rom", "ブーストコントローラー", "ブーコン", "パワーfc", "power fc", "f-con", "エアフロ"]),
-    ("cooling", "Radiator / oil cooling", "sr20", ["ラジエーター", "ラジエター", "オイルクーラー", "サーモ"]),
-    ("actuator", "Actuator / wastegate", "sr20", ["アクチュエーター", "アクチュエータ", "ウエストゲート", "ウェストゲート"]),
-    ("intake", "Intake", "sr20", ["サクション", "エアクリ", "エアクリーナー", "インテーク", "スロットル"]),
-    ("engine", "Engine / internals", "sr20", ["エンジン", "シリンダーヘッド", "ヘッド", "ブロック", "ピストン", "コンロッド", "クランク"]),
+    ("turbo", "Turbo", "engine", ["タービン", "ターボ", "turbo", "t517z", "t518z", "tdo6", "td06", "to4", "gt28", "gt2860", "gt2871", "gtx"]),
+    ("ic", "Intercooler / piping", "engine", ["インタークーラー", "パイピング"]),
+    ("exhaust", "Exhaust", "engine", ["マフラー", "フロントパイプ", "触媒", "キャタライザー", "センターパイプ", "マフラーアウトレット", "テールパイプ"]),
+    ("manifold", "Manifolds", "engine", ["エキマニ", "エキゾーストマニホールド", "インマニ", "インテークマニホールド", "サージタンク"]),
+    ("cams", "Cams / valvetrain", "engine", ["カムシャフト", "カム", "バルブスプリング", "ハイカム"]),
+    ("fuel", "Injectors / fuel", "engine", ["インジェクター", "燃料ポンプ", "フューエルポンプ", "燃圧", "フューエル"]),
+    ("ecu", "ECU / electronics", "engine", ["ecu", "コンピューター", "コンピュータ", "cpu", "rom", "ブーストコントローラー", "ブーコン", "パワーfc", "power fc", "f-con", "エアフロ"]),
+    ("cooling", "Radiator / oil cooling", "engine", ["ラジエーター", "ラジエター", "オイルクーラー", "サーモ"]),
+    ("actuator", "Actuator / wastegate", "engine", ["アクチュエーター", "アクチュエータ", "ウエストゲート", "ウェストゲート"]),
+    ("intake", "Intake", "engine", ["サクション", "エアクリ", "エアクリーナー", "インテーク", "スロットル"]),
+    ("engine", "Engine / internals", "engine", ["エンジン", "シリンダーヘッド", "ヘッド", "ブロック", "ピストン", "コンロッド", "クランク"]),
     ("coilover", "Coilovers", "chassis", ["車高調", "サスペンション", "ショック", "ダンパー"]),
     ("arms", "Arms / camber", "chassis", ["アーム", "キャンバー", "テンションロッド", "トーコン", "ピロ"]),
     ("axle", "Axles / driveshafts", "chassis", ["ドライブシャフト", "ドラシャ", "プロペラシャフト"]),
@@ -94,10 +108,14 @@ BRANDS = [
     ("BC Racing", ["bc racing", "bcレーシング"]), ("Öhlins", ["ohlins", "オーリンズ"]), ("Endless", ["endless", "エンドレス"]),
     ("Exedy", ["exedy", "エクセディ"]), ("OS Giken", ["os技研", "osgiken", "os giken"]), ("Koyo", ["koyo", "コーヨー"]),
     ("SARD", ["sard", "サード"]), ("Defi", ["defi", "デフィ"]), ("Tomei", ["tomei"]), ("Kansai Service", ["関西サービス", "kansai"]),
-    ("Nissan genuine", ["日産純正", "純正品", "nissan純正", "純正部品", "純正 "]),
+    ("TRD", ["trd"]), ("Mugen", ["mugen", "無限"]), ("Spoon", ["spoon", "スプーン"]), ("J's Racing", ["j's racing", "jsレーシング", "ジェイズ"]),
+    ("RE Amemiya", ["re雨宮", "雨宮", "amemiya"]), ("Mazdaspeed", ["mazdaspeed", "マツダスピード"]), ("Knight Sports", ["knight sports", "ナイトスポーツ"]),
+    ("Ralliart", ["ralliart", "ラリーアート"]), ("STI", ["sti"]), ("Zero Sports", ["zero sports", "ゼロスポーツ"]),
+    ("Top Secret", ["top secret", "トップシークレット"]), ("Varis", ["varis", "バリス"]), ("Voltex", ["voltex", "ボルテックス"]),
+    ("Feed", ["feed", "フィード"]), ("Toda", ["toda", "戸田"]), ("Rays", ["rays", "レイズ"]), ("Work", ["work wheels", "ワークホイール"]),
+    ("Genuine (OEM)", ["日産純正", "トヨタ純正", "ホンダ純正", "マツダ純正", "三菱純正", "スバル純正", "スズキ純正", "純正品", "純正部品", "純正 "]),
 ]
 
-RELEVANT = re.compile(r"s15|シルビア|silvia|sr20|ｓ１５")
 JUNK = re.compile(r"ミニカー|トミカ|プラモ|ラジコン|1/24|1/43|1/64|1/18|1/10|ホットウィール|カタログ|雑誌|キーホルダー|tシャツ|ステッカー|ポスター|dvd|トレカ|フィギュア|リヤカー|ヨコモ|タミヤ|ボディ\s*rc")
 JUNK_CATS = re.compile(r"おもちゃ|ホビー|本、雑誌|車体|コミック|アンティーク")
 # Retail: Yahoo stores, plus resellers posing as individuals (warranty, same-day shipping, in stock, generic new)
@@ -165,13 +183,24 @@ def search(q, b=1):
     return find_listing(json.loads(m.group(1))) or []
 
 
+TRANSLATE_CAP = 1500   # new titles per run; the rest show in Japanese until a later run
+_tstate = {"left": TRANSLATE_CAP, "fails": 0}
+
+
 def translate(titles, cache):
     todo = [t for t in dict.fromkeys(titles) if t not in cache]
+    if _tstate["fails"] >= 2:
+        return  # translator is refusing us this run; try again next hour
+    todo = todo[:max(0, _tstate["left"])]
+    _tstate["left"] -= len(todo)
     chunk = []
     def flush(chunk):
+        if _tstate["fails"] >= 2:
+            return
         body = urllib.parse.urlencode({"q": "\n".join(chunk)}).encode()
-        raw = get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=en&dt=t", data=body)
+        raw = get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=en&dt=t", data=body, tries=2)
         if not raw:
+            _tstate["fails"] += 1
             return
         try:
             out = "".join(seg[0] for seg in json.loads(raw)[0] if seg[0])
@@ -181,7 +210,8 @@ def translate(titles, cache):
         if len(lines) == len(chunk):
             for jp, en in zip(chunk, lines):
                 cache[jp] = en.strip()
-        time.sleep(0.4)
+        _tstate["fails"] = 0
+        time.sleep(1.0)
     size = 0
     for t in todo:
         if chunk and (size + len(t) > 3500 or len(chunk) >= 40):
@@ -192,18 +222,20 @@ def translate(titles, cache):
 
 
 def fx_rate():
-    raw = get("https://open.er-api.com/v6/latest/JPY")
+    """Yen to dollar from open.er-api (checked every run; the source itself refreshes about once a day),
+    else the last saved rate."""
     fx = load("fx.json", {"usd": 0.0067, "at": None})
     try:
-        d = json.loads(raw)
-        fx = {"usd": d["rates"]["USD"], "at": d["time_last_update_utc"]}
+        d = json.loads(get("https://open.er-api.com/v6/latest/JPY"))
+        fx = {"usd": d["rates"]["USD"], "at": datetime.fromtimestamp(d["time_last_update_unix"], timezone.utc)
+              .isoformat(timespec="seconds"), "src": "open.er-api"}
         save("fx.json", fx)
     except Exception:
         print("  FX fetch failed, using cached rate", file=sys.stderr)
     return fx
 
 
-def tag(it, group_hint):
+def tag(it, group_hint, car):
     t = norm(it["title"])
     cats = norm(" ".join(c["name"] for c in it.get("categoryPath", [])))
     best = None  # longest matching keyword wins, then earliest position
@@ -219,10 +251,9 @@ def tag(it, group_hint):
         if name not in brands and any(re.search(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])", t) if k.isascii() else k in t for k in keys):
             brands.append(name)
     tags = []
-    if "s15" in t: tags.append("S15 specific")
-    for chassis in ("s14", "s13", "180sx", "r34", "a31", "c34"):
-        if chassis in t: tags.append(chassis.upper() + " fit")
-    if "sr20" in t: tags.append("SR20")
+    if car["_spec"].search(t): tags.append(car["short"] + " specific")
+    for code, label in FITS:
+        if label != car["short"] and re.search(r"(?<![0-9])" + code + r"(?![0-9])", t): tags.append(label + " fit")
     if "カーボン" in t or "carbon" in t or "cfrp" in t: tags.append("Carbon")
     if "frp" in t and "cfrp" not in t: tags.append("FRP")
     if "ウレタン" in t: tags.append("Urethane")
@@ -242,6 +273,17 @@ def tag(it, group_hint):
     return (part[0] if part else "other"), group, brands, tags
 
 
+PHOTO_PREFIX = "https://auc-pctr.c.yimg.jp/i/auctions.c.yimg.jp/images.auctions.yahoo.co.jp/image/"
+
+
+def photo_url(u):
+    """Link to a 480px copy of the listing photo, shortened; the page rebuilds it."""
+    if not u:
+        return None
+    u = re.sub(r"([?&])w=\d+&h=\d+", r"\1w=480&h=480", u.split("&nf_")[0])
+    return u[len(PHOTO_PREFIX):] if u.startswith(PHOTO_PREFIX) else u
+
+
 def thumb_url(u):
     return re.sub(r"([?&])w=\d+&h=\d+", r"\1w=160&h=160", u or "")
 
@@ -257,9 +299,9 @@ def fetch_img(job):
             f.write(raw)
 
 
-def build_sprites(ids):
+def build_sprites(ids, slug):
     from PIL import Image, ImageOps
-    out = os.path.join(SITE, "thumbs")
+    out = os.path.join(SITE, "thumbs", slug)
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
         os.remove(os.path.join(out, f))
@@ -282,20 +324,30 @@ def build_sprites(ids):
     return pos
 
 
-def main():
-    os.makedirs(IMGC, exist_ok=True); os.makedirs(SITE, exist_ok=True)
+def sweep_car(car, tcache, fx, qcache):
+    """Sweep one car. Returns its output dict, or None to keep the previous data."""
+    slug = car["slug"]
+    rel, bad = car["_rel"], car.get("_bad")
+    seen_path = os.path.join(SEEN, slug + ".json")
+    try:
+        with open(seen_path, encoding="utf-8") as f: seen = json.load(f)
+    except Exception:
+        seen = {}
     now = time.time()
-    seen = load("seen.json", {})
-    tcache = load("translations.json", {})
     items, qhits = {}, {}
     dropped = {"retail": 0, "bulk": 0}
-    for q, g in QUERIES:
-        res = []
-        for page in range(2 if g == "aero" else 1):  # body kits get a deeper look
-            got = search(q, 1 + page * 100)
-            res += got
-            if len(got) < 100:
-                break
+    for q, g in (QUERIES if slug == "s15" else car_queries(car)):
+        if q in qcache:
+            res = qcache[q]
+        else:
+            res = []
+            for page in range(2 if (g == "aero" and slug == "s15") else 1):  # S15 body kits get a deeper look
+                got = search(q, 1 + page * 100)
+                res += got
+                if len(got) < 100:
+                    break
+                time.sleep(1.5)
+            qcache[q] = res
             time.sleep(1.5)
         kept = 0
         for it in res:
@@ -304,35 +356,32 @@ def main():
                 continue
             t = norm(it.get("title"))
             cats = " ".join(c["name"] for c in it.get("categoryPath", []))
-            if not RELEVANT.search(t) or JUNK.search(t) or JUNK_CATS.search(cats):
+            if not rel.search(t) or (bad and bad.search(t)) or JUNK.search(t) or JUNK_CATS.search(cats):
                 continue
             if (it.get("seller") or {}).get("isStore") or it.get("isShoppingItem") or RETAIL.search(t):
                 dropped["retail"] += 1; continue
             if (it.get("startQuantity") or 1) > 1 or BULK.search(t):
                 dropped["bulk"] += 1; continue
-            it["_group"] = g
-            items[aid] = it
+            items[aid] = dict(it, _group=g)
             kept += 1
         qhits[q] = kept
-        print(f"{q}: {len(res)} found, {kept} new kept")
-        time.sleep(1.5)
+        print(f"  [{slug}] {q}: {len(res)} found, {kept} kept")
     if not items:
-        print("No listings fetched; keeping the previous data.", file=sys.stderr)
-        sys.exit(1)
+        print(f"  [{slug}] no listings fetched; keeping the previous data.", file=sys.stderr)
+        return None
 
     translate([i["title"] for i in items.values()], tcache)
-    save("translations.json", tcache)
-    fx = fx_rate()
-
-    with ThreadPoolExecutor(8) as ex:
-        list(ex.map(fetch_img, [(a, i.get("imageUrl")) for a, i in items.items()]))
     ids = sorted(items, key=lambda a: items[a].get("endTime", ""))
-    pos = build_sprites(ids)
+    pos = {}
+    if car.get("sprites"):
+        with ThreadPoolExecutor(8) as ex:
+            list(ex.map(fetch_img, [(a, i.get("imageUrl")) for a, i in items.items()]))
+        pos = build_sprites(ids, slug)
 
     out = []
     for aid in ids:
         it = items[aid]
-        part, group, brands, tags = tag(it, it["_group"])
+        part, group, brands, tags = tag(it, it["_group"], car)
         seen.setdefault(aid, now)
         sel = it.get("seller") or {}
         out.append({
@@ -344,23 +393,107 @@ def main():
             "free": bool(it.get("isFreeShipping")), "cond": COND.get(it.get("itemCondition"), it.get("itemCondition") or ""),
             "store": bool(sel.get("isStore")), "rating": sel.get("goodRating"), "flea": bool(it.get("isFleamarketItem")),
             "cat": (it.get("category") or {}).get("name"), "part": part, "group": group, "brands": brands, "tags": tags,
-            "img": pos.get(aid), "first": seen[aid],
+            "img": pos.get(aid), "photo": photo_url(it.get("imageUrl")), "first": seen[aid],
         })
-    # forget listings not seen for 10 days, and their thumbnails
-    live = set(items)
+    # forget this car's listings not seen for 10 days (and the S15's cached photos)
     for a in list(seen):
-        if a not in live and now - seen[a] > 10 * 86400:
+        if a not in items and now - seen[a] > 10 * 86400:
             seen.pop(a, None)
-            try: os.remove(os.path.join(IMGC, a + ".jpg"))
-            except OSError: pass
-    save("seen.json", seen)
+            if car.get("sprites"):
+                try: os.remove(os.path.join(IMGC, a + ".jpg"))
+                except OSError: pass
+    with open(seen_path, "w", encoding="utf-8") as f: json.dump(seen, f)
 
-    meta = {"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "fx": fx["usd"], "fxAt": fx["at"],
+    meta = {"car": slug, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "fx": fx["usd"], "fxAt": fx["at"],
             "count": len(out), "queries": qhits, "dropped": dropped,
             "parts": [{"key": p[0], "label": p[1], "group": p[2]} for p in PARTS] + [{"key": "other", "label": "Other", "group": "other"}]}
-    with open(os.path.join(SITE, "listings.json"), "w", encoding="utf-8") as f:
-        json.dump({"meta": meta, "items": out}, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"Dropped {dropped['retail']} retail and {dropped['bulk']} bulk. Wrote {len(out)} listings, {len(pos)} thumbnails, 1 JPY = {fx['usd']} USD")
+    data = {"meta": meta, "items": out}
+    with open(os.path.join(OUT, slug + ".json"), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    return data
+
+
+def updated_at(slug):
+    try:
+        with open(os.path.join(OUT, slug + ".json"), encoding="utf-8") as f:
+            return json.load(f)["meta"]["updated"]
+    except Exception:
+        return ""
+
+
+try:  # chosen photo per car (site/covers/<slug>.jpg) with its author, licence and source page
+    with open(os.path.join(SITE, "covers", "credits.json"), encoding="utf-8") as f:
+        COVERS = json.load(f)
+except Exception:
+    COVERS = {}
+
+
+def publish():
+    """Copy every car's latest data into site/ and write the picker index."""
+    dd = os.path.join(SITE, "data")
+    os.makedirs(dd, exist_ok=True)
+    index = []
+    for car in CARS:
+        slug, src = car["slug"], os.path.join(OUT, car["slug"] + ".json")
+        entry = {k: car.get(k) for k in ("slug", "name", "maker", "short", "years", "engine", "us")}
+        entry.update(count=0, live=0, updated=None, cover=None, hourly=True)
+        credit = COVERS.get(slug)
+        if os.path.exists(src):
+            shutil.copyfile(src, os.path.join(dd, slug + ".json"))
+            with open(src, encoding="utf-8") as f: d = json.load(f)
+            nowiso = datetime.now(timezone.utc).isoformat()
+            live = [i for i in d["items"] if (i.get("end") or "") and datetime.fromisoformat(i["end"]) > datetime.now(timezone.utc)]
+            top = max(live or d["items"], key=lambda i: (bool(i.get("photo")), i.get("part") in ("fullkit", "front", "rear", "side", "hood", "wing"), i.get("watch", 0)), default=None)
+            entry.update(count=d["meta"]["count"], live=len(live), updated=d["meta"]["updated"],
+                         cover=top.get("photo") if top else None)
+        if credit and os.path.exists(os.path.join(SITE, "covers", slug + ".jpg")):
+            entry.update(cover="covers/" + slug + ".jpg", credit=credit)
+        index.append(entry)
+    with open(os.path.join(SITE, "cars.json"), "w", encoding="utf-8") as f:
+        json.dump({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "fx": load("fx.json", {"usd": 0.0067, "at": None}), "cars": index}, f,
+                  ensure_ascii=False, separators=(",", ":"))
+
+
+def main():
+    os.makedirs(IMGC, exist_ok=True); os.makedirs(OUT, exist_ok=True); os.makedirs(SEEN, exist_ok=True)
+    # one-time move of the old single-car files
+    if os.path.exists(os.path.join(CACHE, "seen.json")) and not os.path.exists(os.path.join(SEEN, "s15.json")):
+        shutil.move(os.path.join(CACHE, "seen.json"), os.path.join(SEEN, "s15.json"))
+    for car in CARS:
+        car["_rel"] = re.compile(car["rel"]); car["_spec"] = re.compile(car.get("spec") or car["rel"])
+        car["_bad"] = re.compile(car["bad"]) if car.get("bad") else None
+    args = sys.argv[1:]
+    if "--all" in args:
+        todo = list(CARS)
+    elif "--cars" in args:
+        want = args[args.index("--cars") + 1].split(",")
+        todo = [c for c in CARS if c["slug"] in want]
+    else:
+        rest = sorted((c for c in CARS if not c.get("hourly")), key=lambda c: updated_at(c["slug"]))
+        todo = [c for c in CARS if c.get("hourly")] + rest[:BATCH]
+    print("Sweeping:", ", ".join(c["slug"] for c in todo))
+
+    tcache = load("translations.json", {})
+    fx = fx_rate()
+    qcache, ok, start = {}, 0, time.time()
+    for n, car in enumerate(todo):
+        if time.time() - start > RUN_BUDGET:  # leave time to publish; the rest go first next hour
+            print(f"Time budget used: {len(todo) - n} cars wait for the next run")
+            break
+        t0 = time.time()
+        try:
+            d = sweep_car(car, tcache, fx, qcache)
+        except Exception as e:  # one bad car must not sink the run
+            print(f"  [{car['slug']}] failed: {e}", file=sys.stderr); d = None
+        save("translations.json", tcache)
+        if d:
+            ok += 1
+            print(f"[{car['slug']}] {d['meta']['count']} listings in {time.time() - t0:.0f}s")
+    publish()
+    if not any(os.path.exists(os.path.join(OUT, c["slug"] + ".json")) for c in CARS):
+        print("No data for any car.", file=sys.stderr); sys.exit(1)
+    print(f"Done: {ok}/{len(todo)} cars updated, 1 JPY = {fx['usd']} USD")
 
 
 if __name__ == "__main__":

@@ -3,289 +3,106 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>S15 Auction Radar</title>
+<title>RAKU</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="frame.css?v=7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#fafafa">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RAKU">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
-/* VOICE: a working parts desk, fast and exact, built for sniping Yahoo JP lots.
-   IDEA: an Up Garage price tag / auction lot slip: big price, hanko-red clock, yellow buyout tag.
-   PICTURE: the live grid of lots itself, at the top, with countdowns ticking.
-   COLOUR and TYPE: white paper, ink, S15 Lightning Yellow for buyout, hanko red for ending soon; Archivo condensed numbers, Inter body, Noto Sans JP originals.
-   LAYOUT: filter rail left (drawer under 900px), sticky toolbar, card grid right. */
-:root{color-scheme:light dark;--bg:light-dark(#f4f4f1,#121314);--card:light-dark(#fff,#1c1d1f);--ink:light-dark(#111214,#ececea);--mute:light-dark(#5d6066,#a2a5ab);--line:light-dark(#dcdcd6,#2e3034);--yel:#f5c400;--yelink:#1a1600;--red:light-dark(#c8231b,#ff5a4e);--chip:light-dark(#efefe9,#26282b);--focus:light-dark(#1d4ed8,#8ab4ff)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
-.jp{font-family:"Noto Sans JP",sans-serif}
-.num{font-family:Archivo,Inter,sans-serif;font-stretch:78%;font-variant-numeric:tabular-nums;white-space:nowrap}
-button,input,select{font:inherit;color:inherit}
-:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-header{background:var(--ink);color:var(--bg);padding:18px max(4vw,16px) 16px;display:flex;flex-wrap:wrap;gap:10px 28px;align-items:end}
-header h1{margin:0;font:800 clamp(30px,4.4vw,46px)/1.05 Archivo,sans-serif;font-stretch:75%;letter-spacing:-.01em}
-header h1 b{background:var(--yel);color:var(--yelink);padding:0 .18em;border-radius:3px}
-.stat{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px;opacity:.85;margin-left:auto}
-.stat strong{font:700 20px Archivo,sans-serif;font-stretch:78%;display:block;opacity:1}
-.wrap{display:grid;grid-template-columns:290px minmax(0,1fr);gap:0;align-items:start}
-aside{position:sticky;top:0;max-height:100vh;overflow:auto;padding:18px 18px 40px max(2vw,16px);border-right:1px solid var(--line)}
-aside h3{font:600 13px Inter;color:var(--mute);margin:20px 0 8px}
-aside h3:first-child{margin-top:4px}
-.opt{display:flex;align-items:center;gap:8px;min-height:32px;font-size:14px;cursor:pointer}
-.opt input{width:18px;height:18px;accent-color:var(--ink)}
-.opt .c{margin-left:auto;color:var(--mute);font-size:13px}
-.more{background:none;border:0;color:var(--mute);font-size:13px;padding:6px 0;cursor:pointer;text-decoration:underline}
-.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.in{width:100%;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 12px;font-size:16px}
-.seg{display:flex;flex-wrap:wrap;gap:6px}
-.seg button,.chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer;min-height:36px}
-.seg button[aria-pressed=true],.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-main{padding:0 max(3vw,16px) 60px}
-.bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 0 10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-bottom:1px solid var(--line)}
-.bar .q{flex:1 1 260px}
-.tabs{display:flex;gap:4px;flex-wrap:wrap;padding:12px 0 4px}
-.tabs button{border:0;background:none;padding:8px 12px;border-radius:8px;font-weight:600;cursor:pointer;min-height:40px;color:var(--mute)}
-.tabs button[aria-pressed=true]{color:var(--ink);background:var(--chip)}
-.tabs .c{font-weight:400;font-size:13px;margin-left:4px}
-.active{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;font-size:13px;color:var(--mute);align-items:center}
-.active button{border:0;background:var(--chip);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;padding-top:10px}
-.lot{background:var(--card);border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;padding:12px;position:relative}
-.lot.soon{border-color:var(--red)}
-.th{width:112px;height:112px;border-radius:8px;background:var(--chip) no-repeat;display:block}
-.ti{font-weight:600;font-size:15px;line-height:1.3;margin:0 28px 3px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.ti a{color:inherit;text-decoration:none}.ti a:hover{text-decoration:underline}
-.ojp{font-size:12px;color:var(--mute);line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.star{position:absolute;top:8px;right:8px;width:36px;height:36px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--mute)}
-.star[aria-pressed=true]{color:#e0a800}
-.px{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border-top:1px dashed var(--line);padding-top:10px}
-.px div{font-size:12px;color:var(--mute)}
-.px b{display:block;font:700 22px/1.1 Archivo,sans-serif;font-stretch:78%;color:var(--ink)}
-.px small{display:block;font-size:12px}
-.px .bo b{background:var(--yel);color:var(--yelink);display:inline-block;padding:0 5px;border-radius:4px}
-.tl b{color:var(--ink)}.soon .tl b{color:var(--red)}
-.meta{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute)}
-.tags{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px}
-.tags button{border:0;background:var(--chip);border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer;min-height:28px}
-.tags .br{background:var(--ink);color:var(--bg)}
-.links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
-.links a,.links button{flex:1 1 auto;text-align:center;border:1px solid var(--line);border-radius:8px;padding:8px 6px;font-size:13px;font-weight:600;color:var(--ink);text-decoration:none;background:none;cursor:pointer;min-height:40px}
-.links a:first-child{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.empty,.load{padding:60px 0;text-align:center;color:var(--mute)}
-.pager{text-align:center;padding:24px 0}
-.pager button{border:1px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:8px;padding:12px 26px;font-weight:600;cursor:pointer}
-.note{font-size:13px;color:var(--mute);max-width:70ch;padding:24px 0 0}
-.fbtn{display:none}
-.tbtn{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:0 14px;font-size:15px;cursor:pointer}
-body.noside .wrap{grid-template-columns:minmax(0,1fr)}body.noside aside{display:none}
-.tbtn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-body.notags .tags,body.notags #tagsec{display:none}
-.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
-.toast.on{opacity:1}
-@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}aside{position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:20;background:var(--bg);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px #0006}aside.open{transform:none}#sbtn{display:none}body.noside aside{display:block}.fbtn{display:inline-flex;align-items:center;height:44px;padding:0 14px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;cursor:pointer}.stat{margin-left:0}}
-@media(max-width:600px){.lot{grid-template-columns:88px minmax(0,1fr)}.th{width:88px;height:88px}.px b{font-size:19px}.grid{grid-template-columns:minmax(0,1fr)}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.lead{font-size:19px;line-height:1.55;color:var(--mute);max-width:40ch;margin:18px 0 30px}
+.lead b{color:var(--ink);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.car{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);color:inherit;text-decoration:none;transition:border-color .2s,box-shadow .2s}
+.car:hover{border-color:#d2d2d2;box-shadow:0 10px 30px -18px #0004}
+.ph{position:relative;aspect-ratio:4/3;background:var(--well);overflow:hidden;border-bottom:1px solid var(--line)}
+.ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s,transform .5s}
+.ph img.ok{opacity:1}.car:hover .ph img.ok{transform:scale(1.03)}
+.ph .wait{position:absolute;inset:0;display:grid;place-items:center;font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.ph .tag{position:absolute;left:10px;top:10px;font:500 10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;background:var(--ink);color:#fff;padding:4px 7px;border-radius:5px}
+.meta{display:flex;justify-content:space-between;gap:10px;padding:13px 16px 14px}
+.nm{font-weight:500;font-size:15px;line-height:1.3}
+.sb{font-size:13px;color:var(--mute);margin-top:2px}
+.ct{font-size:14px;color:var(--mute);white-space:nowrap;text-align:right}
+.ago{display:block;font:400 11.5px var(--mono);color:var(--faint);margin-top:5px}.ago.old{color:var(--red)}
+.cr{font:400 10px var(--mono);color:var(--faint);padding:0 16px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-6px}
+.credits{font-size:12px;color:var(--mute);columns:2 300px;padding-top:10px}.credits a{color:var(--mute)}.credits div{break-inside:avoid;padding:2px 0}
+details.note summary{cursor:pointer}
 </style>
 </head>
-<body>
-<header>
-  <h1>S15 <b>Auction</b> Radar</h1>
-  <div class="stat" id="stat"><span>Loading listings…</span></div>
-</header>
-<div class="wrap">
-  <aside id="side" aria-label="Filters">
-    <h3>Price (USD, current bid)</h3>
-    <div class="row2"><input class="in" id="pmin" inputmode="numeric" placeholder="Min $"><input class="in" id="pmax" inputmode="numeric" placeholder="Max $"></div>
-    <h3>Ending within</h3>
-    <div class="seg" id="ending"></div>
-    <h3>Show only</h3>
-    <div id="toggles"></div>
-    <h3>Part type</h3>
-    <div id="parts"></div>
-    <h3>Brand</h3>
-    <div id="brands"></div>
-    <h3>Condition</h3>
-    <div id="conds"></div>
-    <div id="tagsec">
-    <h3>Tags</h3>
-    <div class="seg" id="tagcloud"></div>
-    </div>
-    <p class="note">Private sellers only: Yahoo stores, reseller listings (warranty, same-day shipping, generic new stock) and bulk lots are filtered out at each update. Data: Yahoo! Auctions Japan, the marketplace Buyee, ZenMarket and JDirect all buy from. Titles are machine-translated, so check the Japanese original before you bid. Prices include Japanese tax; domestic shipping is shown separately. Proxy fees, international shipping and import duty are not included.</p>
-  </aside>
-  <main>
-    <div class="bar">
-      <button class="tbtn" id="sbtn" aria-controls="side" aria-pressed="false">Hide filters</button>
-      <button class="fbtn" id="fbtn" aria-controls="side" aria-expanded="false">Filters</button>
-      <input class="in q" id="q" type="search" placeholder="Search English or Japanese: bumper, T517Z, ボンネット…" aria-label="Search listings">
-      <select class="in" id="sort" aria-label="Sort" style="width:auto">
-        <option value="end">Ending soonest</option>
-        <option value="new">Newly listed</option>
-        <option value="plo">Price: low to high</option>
-        <option value="phi">Price: high to low</option>
-        <option value="blo">Buyout: low to high</option>
-        <option value="bids">Most bids</option>
-        <option value="watch">Most watched</option>
-      </select>
-      <button class="tbtn" id="tbtn" aria-pressed="false">Hide tags</button>
-    </div>
-    <div class="tabs" id="tabs" role="group" aria-label="Category"></div>
-    <div class="active" id="active"></div>
-    <div class="grid" id="grid"><div class="load" id="load">Loading listings…</div></div>
-    <div class="pager" id="pager"></div>
-  </main>
+<body data-page="home">
+<div class="win">
+  <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="host" data-host></div><div class="tclock"><kbd>⌘K</kbd><span class="tz" id="local">LOCAL --:--</span><span class="tz" id="tokyo">TOKYO --:--</span><span class="fxr" id="fxr" title="Yen to dollar, refreshed every hour">¥10,000 = $--</span></div></div>
+  <div class="body">
+    <aside class="side">
+      <div class="brand"><div class="logo" aria-hidden="true">落</div><div><div class="bn" data-name></div><div class="bs">Yahoo JP parts, by chassis</div></div></div>
+      <div class="live"><span>● Live lots</span><span class="num" id="livect">–</span></div>
+      <label class="find"><input id="q" type="search" placeholder="Find a car" aria-label="Find a car"><span aria-hidden="true">→</span></label>
+      <nav class="nav" id="makers" aria-label="Maker"></nav>
+      <div class="foot">
+        <div class="lbl">Update cycle</div>
+        <div class="fl"><span>Every car</span><span>Hourly</span></div>
+        <div class="fl"><span>Swept so far</span><span class="num" id="swept">–</span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="head"><h2 id="title">All cars</h2><span class="era num" id="count"></span></div>
+      <p class="lead">Private sellers on <b>Yahoo! Auctions Japan</b>, translated and priced in dollars. Pick a chassis.</p>
+      <div id="list"><p class="empty">Loading cars…</p></div>
+      <details class="note" id="credwrap" hidden><summary>Photo credits</summary><div class="credits" id="credits"></div></details>
+    </main>
+  </div>
+  <div class="foot2"><span>© 2026 <span data-name></span></span><span>Tokyo → Orlando</span></div>
 </div>
-<div class="toast" id="toast" role="status"></div>
+<script src="frame.js?v=3"></script>
+<script type="module" src="auth.js?v=2"></script>
+<script src="app.js?v=1"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const GROUPS=[['all','All'],['aero','Body and aero'],['sr20','SR20 engine'],['chassis','Chassis and drivetrain'],['interior','Interior'],['other','Other']];
-const ENDS=[[0,'Any'],[1,'1 hour'],[6,'6 hours'],[24,'24 hours'],[72,'3 days']];
-const TOGGLES=[['s15','S15 specific only'],['buy','Has buyout price'],['nobid','No bids yet'],['clean','Hide junk and repair'],['fresh','New in the last 24 h'],['stars','My watchlist'],['ended','Include ended']];
-const def={g:'all',q:'',sort:'end',min:'',max:'',end:0,t:{},parts:[],brands:[],conds:[],tags:[],m:'',hideTags:false,hideSide:false};
-let S;try{S={...def,...JSON.parse(localStorage.getItem('s15r')||'{}')}}catch(e){S={...def}}
-let stars;try{stars=new Set(JSON.parse(localStorage.getItem('s15r-stars')||'[]'))}catch(e){stars=new Set()}
-let D=null,FX=0.0067,shown=60,list=[],openBrands=false,openTags=false;
-const sideView=()=>{document.body.classList.toggle('noside',!!S.hideSide);const t=$('sbtn');t.setAttribute('aria-pressed',!!S.hideSide);t.textContent=S.hideSide?'Show filters':'Hide filters'};
-const tagView=()=>{document.body.classList.toggle('notags',!!S.hideTags);const t=$('tbtn');t.setAttribute('aria-pressed',!!S.hideTags);t.textContent=S.hideTags?'Show tags':'Hide tags'};
-const save=()=>{try{localStorage.setItem('s15r',JSON.stringify(S));localStorage.setItem('s15r-stars',JSON.stringify([...stars]))}catch(e){}};
-const usd=y=>{if(y==null)return '–';const v=y*FX;return '$'+(v<100?v.toFixed(2):Math.round(v).toLocaleString('en-US'))};
-const yen=y=>y==null?'':'¥'+Number(y).toLocaleString('en-US');
-const inc=p=>p<1000?10:p<5000?100:p<10000?250:p<50000?500:1000;
-const minBid=i=>i.fixed?null:(i.bids?i.price+inc(i.price):i.price);
-const left=e=>{let s=Math.floor((Date.parse(e)-Date.now())/1000);if(s<=0)return 'Ended';const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;return d?`${d}d ${h}h ${m}m`:h?`${h}h ${m}m ${String(s).padStart(2,'0')}s`:`${m}m ${String(s).padStart(2,'0')}s`};
-const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),1600)};
-const partLabel=k=>(D.meta.parts.find(p=>p.key===k)||{label:k}).label;
-
-function matches(i,skip){
-  const now=Date.now(),end=Date.parse(i.end);
-  if(skip!=='g'&&S.g!=='all'&&i.group!==S.g)return false;
-  if(!S.t.ended&&end<=now)return false;
-  if(S.q){const q=S.q.toLowerCase();if(!(i.en.toLowerCase().includes(q)||i.jp.toLowerCase().includes(q)||i.id===q))return false}
-  const p=i.price*FX;if(S.min!==''&&p<+S.min)return false;if(S.max!==''&&p>+S.max)return false;
-  if(S.end&&end-now>S.end*3600e3)return false;
-  if(S.t.s15&&!i.tags.includes('S15 specific'))return false;
-  if(S.t.buy&&!i.buy)return false;
-  if(S.t.nobid&&i.bids)return false;
-  if(S.t.clean&&i.tags.some(t=>t==='Junk / for parts'||t==='Needs repair'))return false;
-  if(S.t.fresh&&now/1000-i.first>86400)return false;
-  if(S.t.stars&&!stars.has(i.id))return false;
-  if(skip!=='parts'&&S.parts.length&&!S.parts.includes(i.part))return false;
-  if(skip!=='brands'&&S.brands.length&&!i.brands.some(b=>S.brands.includes(b)))return false;
-  if(skip!=='conds'&&S.conds.length&&!S.conds.includes(i.cond))return false;
-  if(S.tags.length&&!S.tags.every(t=>i.tags.includes(t)))return false;
-  return true;
-}
-const count=(arr,fn)=>{const m=new Map();arr.forEach(i=>[].concat(fn(i)).forEach(k=>k&&m.set(k,(m.get(k)||0)+1)));return m};
-const checks=(id,key,entries,limit,openFlag,label=k=>k)=>{
-  const sel=S[key];let e=[...entries].sort((a,b)=>b[1]-a[1]);
-  const all=e.length;if(limit&&!openFlag)e=e.filter((x,n)=>n<limit||sel.includes(x[0]));
-  sel.forEach(k=>{if(!e.some(x=>x[0]===k))e.push([k,0])});
-  $(id).innerHTML=e.map(([k,c])=>`<label class="opt"><input type="checkbox" data-k="${key}" value="${esc(k)}" ${sel.includes(k)?'checked':''}>${esc(label(k))}<span class="c num">${c}</span></label>`).join('')+(limit&&all>limit?`<button class="more" data-more="${id}">${openFlag?'Show fewer':'Show all '+all}</button>`:'');
-};
-
-function render(){
-  if(!D)return;save();
-  const base=D.items;
-  const gc=count(base.filter(i=>matches(i,'g')),i=>i.group);
-  $('tabs').innerHTML=GROUPS.filter(([k])=>k==='all'||gc.get(k)||S.g===k).map(([k,l])=>`<button data-g="${k}" aria-pressed="${S.g===k}">${l}<span class="c num">${k==='all'?[...gc.values()].reduce((a,b)=>a+b,0):gc.get(k)||0}</span></button>`).join('');
-  checks('parts','parts',count(base.filter(i=>matches(i,'parts')),i=>i.part),0,false,partLabel);
-  checks('brands','brands',count(base.filter(i=>matches(i,'brands')),i=>i.brands),14,openBrands);
-  checks('conds','conds',count(base.filter(i=>matches(i,'conds')),i=>i.cond),0,false,k=>k||'Not stated');
-  list=base.filter(i=>matches(i));
-  const tc=[...count(list,i=>i.tags)].sort((a,b)=>b[1]-a[1]);
-  $('tagcloud').innerHTML=tc.filter((x,n)=>openTags||n<16||S.tags.includes(x[0])).map(([k,c])=>`<button class="chip" data-tag="${esc(k)}" aria-pressed="${S.tags.includes(k)}">${esc(k)} <span class="num">${c}</span></button>`).join('')+(tc.length>16?`<button class="more" data-more="tags">${openTags?'Show fewer':'Show all '+tc.length}</button>`:'');
-  const so={end:(a,b)=>Date.parse(a.end)-Date.parse(b.end),new:(a,b)=>Date.parse(b.listed)-Date.parse(a.listed),plo:(a,b)=>a.price-b.price,phi:(a,b)=>b.price-a.price,blo:(a,b)=>(a.buy??1e12)-(b.buy??1e12),bids:(a,b)=>b.bids-a.bids,watch:(a,b)=>b.watch-a.watch}[S.sort];
-  list.sort(so);
-  const chips=[];
-  if(S.q)chips.push(['q','“'+S.q+'”']);
-  if(S.min!==''||S.max!=='')chips.push(['price',`$${S.min||0}–${S.max?'$'+S.max:'any'}`]);
-  if(S.end)chips.push(['end','Ends within '+S.end+'h']);
-  TOGGLES.forEach(([k,l])=>S.t[k]&&chips.push(['t:'+k,l]));
-  S.parts.forEach(k=>chips.push(['parts:'+k,partLabel(k)]));
-  S.brands.forEach(k=>chips.push(['brands:'+k,k]));
-  S.conds.forEach(k=>chips.push(['conds:'+k,k]));
-  S.tags.forEach(k=>chips.push(['tags:'+k,k]));
-  $('active').innerHTML=`<span class="num">${list.length.toLocaleString()} lots</span>`+chips.map(([k,l])=>`<button data-rm="${esc(k)}" aria-label="Remove filter ${esc(l)}">${esc(l)} ✕</button>`).join('')+(chips.length?`<button data-rm="all">Clear all</button>`:'');
-  $('ending').innerHTML=ENDS.map(([h,l])=>`<button data-end="${h}" aria-pressed="${S.end===h}">${l}</button>`).join('');
-  $('toggles').innerHTML=TOGGLES.map(([k,l])=>`<label class="opt"><input type="checkbox" data-t="${k}" ${S.t[k]?'checked':''}>${l}${k==='stars'?`<span class="c num">${stars.size}</span>`:''}</label>`).join('');
-  draw();
-}
-function sprite(img){
-  if(!img)return '';const [s,i,rows]=img,c=i%10,r=Math.floor(i/10);
-  return `background-image:url(thumbs/s${s}.jpg);background-size:1000% ${rows*100}%;background-position:${c/9*100}% ${rows>1?r/(rows-1)*100:0}%`;
-}
-function card(i){
-  const yurl='https://auctions.yahoo.co.jp/jp/auction/'+encodeURIComponent(i.id);
-  const soon=Date.parse(i.end)-Date.now()<6*3600e3;
-  const mb=minBid(i);
-  return `<article class="lot${soon?' soon':''}">
-<a class="th" href="${yurl}" style="${sprite(i.img)}" aria-label="Open on Yahoo Auctions"></a>
-<div><p class="ti"><a href="${yurl}">${esc(i.en||i.jp)}</a></p><div class="ojp jp" lang="ja">${esc(i.jp)}</div></div>
-<button class="star" data-star="${esc(i.id)}" aria-pressed="${stars.has(i.id)}" aria-label="Watchlist">${stars.has(i.id)?'★':'☆'}</button>
-<div class="px">
- <div>${i.fixed?'Fixed price':'Current bid'}<b class="num">${usd(i.price)}</b><small class="num">${yen(i.price)}</small></div>
- <div class="bo">Buyout<b class="num">${i.buy?usd(i.buy):'–'}</b><small class="num">${i.buy?yen(i.buy):'None set'}</small></div>
- <div class="tl">Time left<b class="num" data-end="${esc(i.end)}">${left(i.end)}</b><small class="num">${new Date(i.end).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small></div>
-</div>
-<div class="meta"><span>Min next bid <b class="num">${mb==null?'–':usd(mb)+' ('+yen(mb)+')'}</b></span><span>Start <span class="num">${usd(i.start)}</span></span><span class="num">${i.bids} bids · ${i.watch} watching</span><span>JP ship <span class="num">${i.free?'free':i.ship?usd(i.ship):'varies'}</span></span>${i.cond?`<span>${esc(i.cond)}</span>`:''}${i.rating?`<span>Seller ${esc(i.rating)}</span>`:''}</div>
-<div class="tags"><button data-part="${esc(i.part)}">${esc(partLabel(i.part))}</button>${i.brands.map(b=>`<button class="br" data-brand="${esc(b)}">${esc(b)}</button>`).join('')}${i.tags.map(t=>`<button data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-<div class="links"><a href="${yurl}">Yahoo JP</a><a href="https://buyee.jp/item/yahoo/auction/${encodeURIComponent(i.id)}">Buyee</a><a href="https://zenmarket.jp/en/auction.aspx?itemCode=${encodeURIComponent(i.id)}">ZenMarket</a><button data-copy="${esc(i.id)}" title="Paste into JDirect or any proxy">Copy ID</button></div>
-</article>`;
-}
+const PHOTO='https://auc-pctr.c.yimg.jp/i/auctions.c.yimg.jp/images.auctions.yahoo.co.jp/image/';
+const MAKERS=['All','Nissan','Toyota','Honda','Mazda','Mitsubishi','Subaru','Suzuki'];
+let cars=[],maker='All',q='';
+const ago=iso=>{const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));
+  return m<1?'updated just now':m<60?`updated ${m} min ago`:m<1440?`updated ${Math.round(m/60)} h ago`:`updated ${Math.round(m/1440)} d ago`};
+setInterval(()=>document.querySelectorAll('.ago[data-at]').forEach(e=>{if(e.dataset.at){e.textContent=ago(e.dataset.at);
+  e.classList.toggle('old',Date.now()-new Date(e.dataset.at)>3*3600000)}}),60000);
+const card=c=>{
+  const src=c.cover?(/^(https?:|covers\/)/.test(c.cover)?c.cover:PHOTO+c.cover):'';
+  return `<a class="car" href="radar.html?car=${encodeURIComponent(c.slug)}">
+<div class="ph">${src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add('ok')" onerror="this.remove()">`:`<span class="wait">${c.updated?'No photo':'First sweep pending'}</span>`}${c.slug==='s15'?'<span class="tag">Your car</span>':''}</div>
+<div class="meta"><div><div class="nm">${esc(c.name)}</div><div class="sb">${esc(c.engine)} · ${esc(c.years)}</div><span class="ago${c.updated&&Date.now()-new Date(c.updated)>3*3600000?" old":""}" data-at="${esc(c.updated||'')}">${c.updated?ago(c.updated):'not yet'}</span></div><div class="ct num">${c.updated?c.live.toLocaleString()+' live':'Soon'}</div></div>
+${c.credit?`<div class="cr">Photo: ${esc(c.credit.author)}</div>`:''}</a>`};
 function draw(){
-  $('grid').innerHTML=list.length?list.slice(0,shown).map(card).join(''):`<div class="empty">No lots match these filters. Loosen one, or clear them all.</div>`;
-  $('pager').innerHTML=list.length>shown?`<button id="moreLots">Show more (${(list.length-shown).toLocaleString()} left)</button>`:'';
+  const t=q.toLowerCase();
+  const byMaker=m=>cars.filter(c=>m==='All'||c.maker===m);
+  $('makers').innerHTML=MAKERS.map(m=>`<button data-m="${m}" aria-current="${m===maker}">${m}<span class="num">${byMaker(m).length}</span></button>`).join('');
+  const sel=byMaker(maker).filter(c=>!t||(c.name+' '+c.short+' '+c.engine+' '+c.maker).toLowerCase().includes(t));
+  $('title').textContent=t?'Search':maker==='All'?'All cars':maker;
+  $('count').textContent=`${sel.length} ${sel.length===1?'car':'cars'}`;
+  if(!sel.length){$('list').innerHTML='<p class="empty">No car matches that. Try a chassis code like JZX100 or an engine like 2JZ.</p>';return}
+  const mine=sel.filter(c=>c.slug==='s15'),rest=sel.filter(c=>c.slug!=='s15');
+  $('list').innerHTML=`<div class="grid">${[...mine,...rest].map(card).join('')}</div>`;
 }
-function stat(){
-  const m=D.meta,ago=Math.round((Date.now()-Date.parse(m.updated))/60000);
-  const live=D.items.filter(i=>Date.parse(i.end)>Date.now()).length;
-  $('stat').innerHTML=`<span><strong class="num">${live.toLocaleString()}</strong>live lots</span><span><strong class="num">${ago<1?'just now':ago<60?ago+' min ago':Math.round(ago/60)+' h ago'}</strong>last update (hourly)</span><span><strong class="num">¥1 = $${FX.toFixed(5)}</strong>¥10,000 = ${usd(10000)}</span>`;
-}
-
-document.addEventListener('click',e=>{
-  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.g){S.g=d.g;shown=60}
-  else if(d.m){S.m=S.m===d.m?'':d.m;shown=60}
-  else if(d.end!==undefined&&b.closest('#ending')){S.end=+d.end;shown=60}
-  else if(d.tag){const k=d.tag;S.tags=S.tags.includes(k)?S.tags.filter(x=>x!==k):[...S.tags,k];shown=60}
-  else if(d.part){S.parts=[d.part];shown=60;window.scrollTo({top:0})}
-  else if(d.brand){S.brands=[d.brand];shown=60;window.scrollTo({top:0})}
-  else if(d.more){if(d.more==='brands')openBrands=!openBrands;else openTags=!openTags}
-  else if(d.star){const k=d.star;stars.has(k)?stars.delete(k):stars.add(k);save();b.setAttribute('aria-pressed',stars.has(k));b.textContent=stars.has(k)?'★':'☆';toast(stars.has(k)?'Added to watchlist':'Removed from watchlist');if(!S.t.stars){$('toggles').querySelector('[data-t=stars]').parentElement.querySelector('.c').textContent=stars.size;return}}
-  else if(d.copy){navigator.clipboard?.writeText(d.copy).then(()=>toast('Copied '+d.copy),()=>toast('Auction ID: '+d.copy));return}
-  else if(d.rm){const k=d.rm;if(k==='all'){S={...def,sort:S.sort,g:S.g,t:{},hideTags:S.hideTags,hideSide:S.hideSide}}else if(k==='m')S.m='';else if(k==='q'){S.q='';$('q').value=''}else if(k==='price'){S.min=S.max='';$('pmin').value=$('pmax').value=''}else if(k==='end')S.end=0;else{const [a,v]=k.split(/:(.*)/s);if(a==='t')S.t[v]=false;else S[a]=S[a].filter(x=>x!==v)}}
-  else if(b.id==='moreLots'){shown+=60;draw();return}
-  else if(b.id==='sbtn'){S.hideSide=!S.hideSide;sideView();save();return}
-  else if(b.id==='tbtn'){S.hideTags=!S.hideTags;tagView();save();return}
-  else if(b.id==='fbtn'){const o=$('side').classList.toggle('open');b.setAttribute('aria-expanded',o);return}
-  else return;
-  render();
-});
-document.addEventListener('change',e=>{
-  const t=e.target;
-  if(t.dataset.k){const k=t.dataset.k;S[k]=t.checked?[...S[k],t.value]:S[k].filter(x=>x!==t.value)}
-  else if(t.dataset.t){S.t={...S.t,[t.dataset.t]:t.checked}}
-  else if(t.id==='sort')S.sort=t.value;
-  else return;
-  shown=60;render();
-});
-let qt;
-$('q').addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>{S.q=e.target.value.trim();shown=60;render()},180)});
-const price=()=>{S.min=$('pmin').value.replace(/[^\d.]/g,'');S.max=$('pmax').value.replace(/[^\d.]/g,'');shown=60;render()};
-$('pmin').addEventListener('change',price);$('pmax').addEventListener('change',price);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('side').classList.remove('open')});
-setInterval(()=>{document.querySelectorAll('[data-end]').forEach(el=>{if(el.tagName==='B')el.textContent=left(el.dataset.end)});if(D)stat()},1000);
-
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-m]');if(b){maker=b.dataset.m;draw()}});
+$('q').addEventListener('input',e=>{q=e.target.value.trim();draw()});
 (async()=>{
   try{
-    const r=await fetch('listings.json',{cache:'no-store'});
-    if(!r.ok)throw new Error(r.status);
-    const reader=r.body.getReader();let got=0,chunks=[];
-    for(;;){const {done,value}=await reader.read();if(done)break;chunks.push(value);got+=value.length;$('load').textContent=`Loading listings… ${(got/1048576).toFixed(1)} MB`}
-    D=JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
-    FX=D.meta.fx||FX;
-    $('q').value=S.q;$('sort').value=S.sort;$('pmin').value=S.min;$('pmax').value=S.max;
-    S.m='';tagView();sideView();stat();render();
-  }catch(err){$('grid').innerHTML=`<div class="empty">Couldn't load the listings file (${esc(err.message)}). The next hourly update will republish it.</div>`}
+    const d=await fetch('cars.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+    cars=d.cars;
+    $('livect').textContent=cars.reduce((a,c)=>a+(c.live||0),0).toLocaleString();
+    $('swept').textContent=`${cars.filter(c=>c.updated).length}/${cars.length}`;
+    draw();
+    const cr=cars.filter(c=>c.credit);
+    if(cr.length){$('credwrap').hidden=false;$('credits').innerHTML=cr.map(c=>`<div>${esc(c.name)}: <a href="${esc(c.credit.page)}" rel="noopener">${esc(c.credit.title)}</a> by ${esc(c.credit.author)}, ${esc(c.credit.license)}${c.credit.edited?' (cropped)':''}</div>`).join('')}
+  }catch(err){$('list').innerHTML=`<p class="empty">Couldn't load the car list (${esc(err.message)}). The next update will republish it.</p>`}
 })();
 }
 </script>

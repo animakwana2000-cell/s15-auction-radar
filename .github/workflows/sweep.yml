@@ -1,11 +1,18 @@
-# Hourly S15 Auction Radar sweep on GitHub's computers, published to GitHub Pages.
-# The cache folder (seen listings, translations, photos) carries over between runs
-# through GitHub's cache, so nothing is committed each hour.
+# Hourly JDM Auction Radar sweep on GitHub's computers, published to GitHub Pages.
+# Each run updates every car it can in 40 minutes: S15 first, then the cars with the oldest data.
+# Cars it doesn't reach go first next hour (see RUN_BUDGET in scrape.py).
+# The cache folder (each car's data, seen listings, translations, photos) and the photo tiles
+# carries over between runs through GitHub's cache, so nothing is committed each hour.
 name: Radar sweep
 on:
   schedule:
     - cron: "17 * * * *"   # every hour at :17 (GitHub can start it a few minutes late)
   workflow_dispatch:        # "Run workflow" button for a manual sweep
+    inputs:
+      all:
+        description: "Sweep every car (about 30 min)"
+        type: boolean
+        default: false
 permissions:
   contents: read
   pages: write
@@ -16,7 +23,7 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -29,16 +36,20 @@ jobs:
       - name: Restore last run's cache
         uses: actions/cache/restore@v4
         with:
-          path: cache
+          path: |
+            cache
+            site/thumbs
           key: radar-${{ github.run_id }}
           restore-keys: radar-
       - name: Sweep Yahoo Auctions
-        run: python scrape.py
+        run: python scrape.py ${{ inputs.all && '--all' || '' }}
       - name: Save cache for next run
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: cache
+          path: |
+            cache
+            site/thumbs
           key: radar-${{ github.run_id }}
       - uses: actions/upload-pages-artifact@v3
         with:
