@@ -38,7 +38,6 @@ aside h3:first-child{margin-top:4px}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg button,.chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer;min-height:36px}
 .seg button[aria-pressed=true],.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.seg .mission{background:var(--yel);color:var(--yelink);border-color:var(--yel);font-weight:600}
 main{padding:0 max(3vw,16px) 60px}
 .bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 0 10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-bottom:1px solid var(--line)}
 .bar .q{flex:1 1 260px}
@@ -75,6 +74,9 @@ main{padding:0 max(3vw,16px) 60px}
 .pager button{border:1px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:8px;padding:12px 26px;font-weight:600;cursor:pointer}
 .note{font-size:13px;color:var(--mute);max-width:70ch;padding:24px 0 0}
 .fbtn{display:none}
+.tbtn{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:0 14px;font-size:15px;cursor:pointer}
+.tbtn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+body.notags .tags,body.notags #tagsec{display:none}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
 @media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}aside{position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:20;background:var(--bg);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px #0006}aside.open{transform:none}.fbtn{display:inline-flex;align-items:center;height:44px;padding:0 14px;border:1px solid var(--ink);border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;cursor:pointer}.stat{margin-left:0}}
@@ -89,8 +91,6 @@ main{padding:0 max(3vw,16px) 60px}
 </header>
 <div class="wrap">
   <aside id="side" aria-label="Filters">
-    <h3>Mission targets</h3>
-    <div class="seg" id="missions"></div>
     <h3>Price (USD, current bid)</h3>
     <div class="row2"><input class="in" id="pmin" inputmode="numeric" placeholder="Min $"><input class="in" id="pmax" inputmode="numeric" placeholder="Max $"></div>
     <h3>Ending within</h3>
@@ -103,9 +103,11 @@ main{padding:0 max(3vw,16px) 60px}
     <div id="brands"></div>
     <h3>Condition</h3>
     <div id="conds"></div>
+    <div id="tagsec">
     <h3>Tags</h3>
     <div class="seg" id="tagcloud"></div>
-    <p class="note">Private sellers only: Yahoo stores, reseller listings (warranty, same-day shipping, generic new stock) and bulk lots are filtered out at each sweep. Data: Yahoo! Auctions Japan, the marketplace Buyee, ZenMarket and JDirect all buy from. Titles are machine-translated, so check the Japanese original before you bid. Prices include Japanese tax; domestic shipping is shown separately. Proxy fees, international shipping and import duty are not included.</p>
+    </div>
+    <p class="note">Private sellers only: Yahoo stores, reseller listings (warranty, same-day shipping, generic new stock) and bulk lots are filtered out at each update. Data: Yahoo! Auctions Japan, the marketplace Buyee, ZenMarket and JDirect all buy from. Titles are machine-translated, so check the Japanese original before you bid. Prices include Japanese tax; domestic shipping is shown separately. Proxy fees, international shipping and import duty are not included.</p>
   </aside>
   <main>
     <div class="bar">
@@ -120,6 +122,7 @@ main{padding:0 max(3vw,16px) 60px}
         <option value="bids">Most bids</option>
         <option value="watch">Most watched</option>
       </select>
+      <button class="tbtn" id="tbtn" aria-pressed="false">Hide tags</button>
     </div>
     <div class="tabs" id="tabs" role="group" aria-label="Category"></div>
     <div class="active" id="active"></div>
@@ -133,13 +136,13 @@ main{padding:0 max(3vw,16px) 60px}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const GROUPS=[['all','All'],['aero','Body and aero'],['sr20','SR20 engine'],['chassis','Chassis and drivetrain'],['interior','Interior'],['other','Other']];
-const MISSIONS=[{k:'326',l:'326POWER',f:i=>i.brands.includes('326POWER')},{k:'kit',l:'Full kits',f:i=>i.part==='fullkit'},{k:'camber',l:'Camber parts',f:i=>/キャンバー|camber/i.test(i.jp+i.en)},{k:'axle',l:'Axles',f:i=>i.part==='axle'},{k:'turbo',l:'Turbos',f:i=>i.part==='turbo'}];
 const ENDS=[[0,'Any'],[1,'1 hour'],[6,'6 hours'],[24,'24 hours'],[72,'3 days']];
 const TOGGLES=[['s15','S15 specific only'],['buy','Has buyout price'],['nobid','No bids yet'],['clean','Hide junk and repair'],['fresh','New in the last 24 h'],['stars','My watchlist'],['ended','Include ended']];
-const def={g:'all',q:'',sort:'end',min:'',max:'',end:0,t:{},parts:[],brands:[],conds:[],tags:[],m:''};
+const def={g:'all',q:'',sort:'end',min:'',max:'',end:0,t:{},parts:[],brands:[],conds:[],tags:[],m:'',hideTags:false};
 let S;try{S={...def,...JSON.parse(localStorage.getItem('s15r')||'{}')}}catch(e){S={...def}}
 let stars;try{stars=new Set(JSON.parse(localStorage.getItem('s15r-stars')||'[]'))}catch(e){stars=new Set()}
 let D=null,FX=0.0067,shown=60,list=[],openBrands=false,openTags=false;
+const tagView=()=>{document.body.classList.toggle('notags',!!S.hideTags);const t=$('tbtn');t.setAttribute('aria-pressed',!!S.hideTags);t.textContent=S.hideTags?'Show tags':'Hide tags'};
 const save=()=>{try{localStorage.setItem('s15r',JSON.stringify(S));localStorage.setItem('s15r-stars',JSON.stringify([...stars]))}catch(e){}};
 const usd=y=>{if(y==null)return '–';const v=y*FX;return '$'+(v<100?v.toFixed(2):Math.round(v).toLocaleString('en-US'))};
 const yen=y=>y==null?'':'¥'+Number(y).toLocaleString('en-US');
@@ -154,7 +157,6 @@ function matches(i,skip){
   if(skip!=='g'&&S.g!=='all'&&i.group!==S.g)return false;
   if(!S.t.ended&&end<=now)return false;
   if(S.q){const q=S.q.toLowerCase();if(!(i.en.toLowerCase().includes(q)||i.jp.toLowerCase().includes(q)||i.id===q))return false}
-  if(S.m){const m=MISSIONS.find(x=>x.k===S.m);if(m&&!m.f(i))return false}
   const p=i.price*FX;if(S.min!==''&&p<+S.min)return false;if(S.max!==''&&p>+S.max)return false;
   if(S.end&&end-now>S.end*3600e3)return false;
   if(S.t.s15&&!i.tags.includes('S15 specific'))return false;
@@ -191,7 +193,6 @@ function render(){
   const so={end:(a,b)=>Date.parse(a.end)-Date.parse(b.end),new:(a,b)=>Date.parse(b.listed)-Date.parse(a.listed),plo:(a,b)=>a.price-b.price,phi:(a,b)=>b.price-a.price,blo:(a,b)=>(a.buy??1e12)-(b.buy??1e12),bids:(a,b)=>b.bids-a.bids,watch:(a,b)=>b.watch-a.watch}[S.sort];
   list.sort(so);
   const chips=[];
-  if(S.m)chips.push(['m',MISSIONS.find(x=>x.k===S.m).l]);
   if(S.q)chips.push(['q','“'+S.q+'”']);
   if(S.min!==''||S.max!=='')chips.push(['price',`$${S.min||0}–${S.max?'$'+S.max:'any'}`]);
   if(S.end)chips.push(['end','Ends within '+S.end+'h']);
@@ -201,7 +202,6 @@ function render(){
   S.conds.forEach(k=>chips.push(['conds:'+k,k]));
   S.tags.forEach(k=>chips.push(['tags:'+k,k]));
   $('active').innerHTML=`<span class="num">${list.length.toLocaleString()} lots</span>`+chips.map(([k,l])=>`<button data-rm="${esc(k)}" aria-label="Remove filter ${esc(l)}">${esc(l)} ✕</button>`).join('')+(chips.length?`<button data-rm="all">Clear all</button>`:'');
-  $('missions').innerHTML=MISSIONS.map(m=>`<button class="chip ${S.m===m.k?'':'mission'}" data-m="${m.k}" aria-pressed="${S.m===m.k}">${m.l}</button>`).join('');
   $('ending').innerHTML=ENDS.map(([h,l])=>`<button data-end="${h}" aria-pressed="${S.end===h}">${l}</button>`).join('');
   $('toggles').innerHTML=TOGGLES.map(([k,l])=>`<label class="opt"><input type="checkbox" data-t="${k}" ${S.t[k]?'checked':''}>${l}${k==='stars'?`<span class="c num">${stars.size}</span>`:''}</label>`).join('');
   draw();
@@ -235,7 +235,7 @@ function draw(){
 function stat(){
   const m=D.meta,ago=Math.round((Date.now()-Date.parse(m.updated))/60000);
   const live=D.items.filter(i=>Date.parse(i.end)>Date.now()).length;
-  $('stat').innerHTML=`<span><strong class="num">${live.toLocaleString()}</strong>live lots</span><span><strong class="num">${ago<1?'just now':ago<60?ago+' min ago':Math.round(ago/60)+' h ago'}</strong>last sweep (hourly)</span><span><strong class="num">¥1 = $${FX.toFixed(5)}</strong>¥10,000 = ${usd(10000)}</span>`;
+  $('stat').innerHTML=`<span><strong class="num">${live.toLocaleString()}</strong>live lots</span><span><strong class="num">${ago<1?'just now':ago<60?ago+' min ago':Math.round(ago/60)+' h ago'}</strong>last update (hourly)</span><span><strong class="num">¥1 = $${FX.toFixed(5)}</strong>¥10,000 = ${usd(10000)}</span>`;
 }
 
 document.addEventListener('click',e=>{
@@ -249,8 +249,9 @@ document.addEventListener('click',e=>{
   else if(d.more){if(d.more==='brands')openBrands=!openBrands;else openTags=!openTags}
   else if(d.star){const k=d.star;stars.has(k)?stars.delete(k):stars.add(k);save();b.setAttribute('aria-pressed',stars.has(k));b.textContent=stars.has(k)?'★':'☆';toast(stars.has(k)?'Added to watchlist':'Removed from watchlist');if(!S.t.stars){$('toggles').querySelector('[data-t=stars]').parentElement.querySelector('.c').textContent=stars.size;return}}
   else if(d.copy){navigator.clipboard?.writeText(d.copy).then(()=>toast('Copied '+d.copy),()=>toast('Auction ID: '+d.copy));return}
-  else if(d.rm){const k=d.rm;if(k==='all'){S={...def,sort:S.sort,g:S.g,t:{}}}else if(k==='m')S.m='';else if(k==='q'){S.q='';$('q').value=''}else if(k==='price'){S.min=S.max='';$('pmin').value=$('pmax').value=''}else if(k==='end')S.end=0;else{const [a,v]=k.split(/:(.*)/s);if(a==='t')S.t[v]=false;else S[a]=S[a].filter(x=>x!==v)}}
+  else if(d.rm){const k=d.rm;if(k==='all'){S={...def,sort:S.sort,g:S.g,t:{},hideTags:S.hideTags}}else if(k==='m')S.m='';else if(k==='q'){S.q='';$('q').value=''}else if(k==='price'){S.min=S.max='';$('pmin').value=$('pmax').value=''}else if(k==='end')S.end=0;else{const [a,v]=k.split(/:(.*)/s);if(a==='t')S.t[v]=false;else S[a]=S[a].filter(x=>x!==v)}}
   else if(b.id==='moreLots'){shown+=60;draw();return}
+  else if(b.id==='tbtn'){S.hideTags=!S.hideTags;tagView();save();return}
   else if(b.id==='fbtn'){const o=$('side').classList.toggle('open');b.setAttribute('aria-expanded',o);return}
   else return;
   render();
@@ -279,8 +280,8 @@ setInterval(()=>{document.querySelectorAll('[data-end]').forEach(el=>{if(el.tagN
     D=JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
     FX=D.meta.fx||FX;
     $('q').value=S.q;$('sort').value=S.sort;$('pmin').value=S.min;$('pmax').value=S.max;
-    stat();render();
-  }catch(err){$('grid').innerHTML=`<div class="empty">Couldn't load the listings file (${esc(err.message)}). The next hourly sweep will republish it.</div>`}
+    S.m='';tagView();stat();render();
+  }catch(err){$('grid').innerHTML=`<div class="empty">Couldn't load the listings file (${esc(err.message)}). The next hourly update will republish it.</div>`}
 })();
 }
 </script>
