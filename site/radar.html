@@ -86,8 +86,10 @@ body.noside .body{grid-template-columns:minmax(0,1fr)}body.noside .side{display:
 body.notags .tags,body.notags #tagsec{display:none}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:9px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
 .toast.on{opacity:1}
+/* Filters scroll with the page on desktop (no stuck inner scroll) */
+.side{position:relative;top:auto;max-height:none;overflow:visible}
 @media(max-width:860px){
-  .side{position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:40;background:var(--win);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px #0003;max-height:none;overflow:auto;border-right:1px solid var(--line)}
+  .side{align-self:stretch;height:100vh;height:100dvh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;position:fixed;inset:0 auto 0 0;width:min(340px,90vw);z-index:40;background:var(--win);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px #0003;max-height:none;overflow:auto;border-right:1px solid var(--line)}
   .side.open{transform:none}
   .side .foot{display:flex}
   #sbtn{display:none}body.noside .side{display:flex}
