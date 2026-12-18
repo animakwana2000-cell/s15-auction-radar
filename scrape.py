@@ -31,28 +31,7 @@ RUN_BUDGET = 40 * 60  # seconds of updating per run; GitHub stops the job at 55 
 BATCH = 999  # every car, every hour; stalest data first
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
-# (search query, default group). Body kits and SR20 first: they're the priority.
-QUERIES = [
-    ("S15 326POWER", "aero"), ("S15 326パワー", "aero"),
-    ("S15 エアロ", "aero"), ("S15 フルエアロ", "aero"),
-    ("S15 フロントバンパー", "aero"), ("S15 サイドステップ", "aero"),
-    ("S15 リアバンパー", "aero"), ("S15 ボンネット", "aero"),
-    ("S15 オーバーフェンダー", "aero"), ("S15 フェンダー", "aero"),
-    ("S15 GTウイング", "aero"), ("S15 リアウイング", "aero"),
-    ("S15 ヘッドライト", "aero"), ("S15 テールランプ", "aero"),
-    ("SR20DET タービン", "engine"), ("SR20 インタークーラー", "engine"),
-    ("SR20 カムシャフト", "engine"), ("SR20 インジェクター", "engine"),
-    ("SR20 エキマニ", "engine"), ("SR20 アクチュエーター", "engine"),
-    ("SR20 ECU", "engine"), ("S15 コンピューター", "engine"),
-    ("S15 マフラー", "engine"), ("SR20 ラジエーター", "engine"),
-    ("SR20 オイルクーラー", "engine"), ("SR20DET エンジン", "engine"),
-    ("SR20 燃料ポンプ", "engine"), ("SR20 サクション", "engine"),
-    ("S15 車高調", "chassis"), ("S15 キャンバー", "chassis"),
-    ("S15 アーム", "chassis"), ("S15 ドライブシャフト", "chassis"),
-    ("S15 LSD", "chassis"), ("S15 クラッチ", "chassis"),
-    ("S15 ブレーキ", "chassis"), ("S15 ナックル", "chassis"),
-    ("S15 メーター", "interior"), ("S15 内装", "interior"),
-]
+# Search lists live in cars.py (queries): every car gets the same set.
 
 # Part types: key, label, group, Japanese/English keywords (matched on NFKC, lowercased title)
 PARTS = [
@@ -172,8 +151,12 @@ def find_listing(o):
     return None
 
 
-def search(q, b=1):
-    url = "https://auctions.yahoo.co.jp/search/search?" + urllib.parse.urlencode({"p": q, "n": 100, "b": b})
+PARTS_CAT, CARS_CAT = 26322, 26360   # Yahoo sections: 自動車、オートバイ > パーツ / 中古車・新車
+
+
+def search(q, b=1, cat=PARTS_CAT):
+    # abatch=2: private sellers only (Yahoo drops store listings before paging, so every result counts)
+    url = "https://auctions.yahoo.co.jp/search/search?" + urllib.parse.urlencode({"p": q, "n": 100, "b": b, "auccat": cat, "abatch": 2})
     html = get(url)
     if not html:
         return []
@@ -235,7 +218,7 @@ def fx_rate():
     return fx
 
 
-def tag(it, group_hint, car):
+def tag(it, group_hint, car, kind="part"):
     t = norm(it["title"])
     cats = norm(" ".join(c["name"] for c in it.get("categoryPath", [])))
     best = None  # longest matching keyword wins, then earliest position
@@ -244,8 +227,8 @@ def tag(it, group_hint, car):
             m = re.search(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])", t) if k.isascii() else (re.search(re.escape(k), t))
             if m and (best is None or (len(k), -m.start()) > best[0]):
                 best = ((len(k), -m.start()), p)
-    part = best[1] if best else None
-    group = part[2] if part else group_hint
+    part = best[1] if best and kind == "part" else None
+    group = "car" if kind == "car" else (part[2] if part else group_hint)
     brands = []
     for name, keys in BRANDS:
         if name not in brands and any(re.search(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])", t) if k.isascii() else k in t for k in keys):
@@ -270,7 +253,7 @@ def tag(it, group_hint, car):
     if it.get("isFreeShipping"): tags.append("Free JP shipping")
     if it.get("isFleamarketItem"): tags.append("Flea market")
     if it.get("bidCount", 0) == 0: tags.append("No bids")
-    return (part[0] if part else "other"), group, brands, tags
+    return (part[0] if part else ("car" if kind == "car" else "other")), group, brands, tags
 
 
 PHOTO_PREFIX = "https://auc-pctr.c.yimg.jp/i/auctions.c.yimg.jp/images.auctions.yahoo.co.jp/image/"
@@ -324,6 +307,26 @@ def build_sprites(ids, slug):
     return pos
 
 
+# Engines or gearboxes that sellers file under cars for sale
+NOT_A_CAR = re.compile(r"エンジンセット|エンジンのみ|エンジン単体|エンジン本体|ミッションのみ|ミッション単体|タービン|載せ替え用")
+
+
+def vehicle_owner(it):
+    """The car a whole-car listing belongs to: Yahoo's model section must fit, and of the cars that fit,
+    the one whose chassis code shows up first in the title wins (an S14 with S15 parts stays an S14)."""
+    path = it.get("categoryPath") or []
+    model = norm(path[-1]["name"]) if path else ""
+    t = norm(it.get("title"))
+    best = None
+    for c in CARS:
+        if not c.get("_model") or not c["_model"].search(model):
+            continue
+        m = c["_spec"].search(t)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), c)
+    return best[1] if best else None
+
+
 def sweep_car(car, tcache, fx, qcache):
     """Sweep one car. Returns its output dict, or None to keep the previous data."""
     slug = car["slug"]
@@ -336,17 +339,12 @@ def sweep_car(car, tcache, fx, qcache):
     now = time.time()
     items, qhits = {}, {}
     dropped = {"retail": 0, "bulk": 0}
-    for q, g in (QUERIES if slug == "s15" else car_queries(car)):
+    for q, g in car_queries(car):
         if q in qcache:
             res = qcache[q]
         else:
             res = []
-            for page in range(2 if (g == "aero" and slug == "s15") else 1):  # S15 body kits get a deeper look
-                got = search(q, 1 + page * 100)
-                res += got
-                if len(got) < 100:
-                    break
-                time.sleep(1.5)
+            res = search(q)
             qcache[q] = res
             time.sleep(1.5)
         kept = 0
@@ -362,15 +360,30 @@ def sweep_car(car, tcache, fx, qcache):
                 dropped["retail"] += 1; continue
             if (it.get("startQuantity") or 1) > 1 or BULK.search(t):
                 dropped["bulk"] += 1; continue
-            items[aid] = dict(it, _group=g)
+            items[aid] = dict(it, _group=g, _kind="part")
             kept += 1
         qhits[q] = kept
         print(f"  [{slug}] {q}: {len(res)} found, {kept} kept")
+    # whole cars for sale: one search in Yahoo's cars section, private sellers only
+    vq = car.get("vq") or car["q"]
+    vres = search(vq, cat=CARS_CAT); time.sleep(1.5)
+    kept = 0
+    for it in vres:
+        aid = it.get("auctionId")
+        if not aid or aid in items or (it.get("seller") or {}).get("isStore") or it.get("isShoppingItem"):
+            continue
+        path = it.get("categoryPath") or []
+        if not any(c.get("id") == CARS_CAT for c in path) or vehicle_owner(it) is not car or NOT_A_CAR.search(norm(it.get("title"))):
+            continue
+        items[aid] = dict(it, _group="car", _kind="car")
+        kept += 1
+    qhits["cars: " + vq] = kept
+    print(f"  [{slug}] cars for sale ({vq}): {len(vres)} found, {kept} kept")
     if not items:
         print(f"  [{slug}] no listings fetched; keeping the previous data.", file=sys.stderr)
         return None
 
-    translate([i["title"] for i in items.values()], tcache)
+    translate([i["title"] for i in sorted(items.values(), key=lambda i: -(i.get("watchCount") or 0))], tcache)
     ids = sorted(items, key=lambda a: items[a].get("endTime", ""))
     pos = {}
     if car.get("sprites"):
@@ -381,7 +394,7 @@ def sweep_car(car, tcache, fx, qcache):
     out = []
     for aid in ids:
         it = items[aid]
-        part, group, brands, tags = tag(it, it["_group"], car)
+        part, group, brands, tags = tag(it, it["_group"], car, it["_kind"])
         seen.setdefault(aid, now)
         sel = it.get("seller") or {}
         out.append({
@@ -393,7 +406,7 @@ def sweep_car(car, tcache, fx, qcache):
             "free": bool(it.get("isFreeShipping")), "cond": COND.get(it.get("itemCondition"), it.get("itemCondition") or ""),
             "store": bool(sel.get("isStore")), "rating": sel.get("goodRating"), "flea": bool(it.get("isFleamarketItem")),
             "cat": (it.get("category") or {}).get("name"), "part": part, "group": group, "brands": brands, "tags": tags,
-            "img": pos.get(aid), "photo": photo_url(it.get("imageUrl")), "first": seen[aid],
+            "img": pos.get(aid), "photo": photo_url(it.get("imageUrl")), "first": seen[aid], "kind": it["_kind"],
         })
     # forget this car's listings not seen for 10 days (and the S15's cached photos)
     for a in list(seen):
@@ -406,7 +419,8 @@ def sweep_car(car, tcache, fx, qcache):
 
     meta = {"car": slug, "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "fx": fx["usd"], "fxAt": fx["at"],
             "count": len(out), "queries": qhits, "dropped": dropped,
-            "parts": [{"key": p[0], "label": p[1], "group": p[2]} for p in PARTS] + [{"key": "other", "label": "Other", "group": "other"}]}
+            "parts": [{"key": p[0], "label": p[1], "group": p[2]} for p in PARTS] + [{"key": "other", "label": "Other", "group": "other"},
+                                                                                {"key": "car", "label": "Car for sale", "group": "car"}]}
     data = {"meta": meta, "items": out}
     with open(os.path.join(OUT, slug + ".json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -463,6 +477,7 @@ def main():
     for car in CARS:
         car["_rel"] = re.compile(car["rel"]); car["_spec"] = re.compile(car.get("spec") or car["rel"])
         car["_bad"] = re.compile(car["bad"]) if car.get("bad") else None
+        car["_model"] = re.compile(car["model"]) if car.get("model") else None
     args = sys.argv[1:]
     if "--all" in args:
         todo = list(CARS)

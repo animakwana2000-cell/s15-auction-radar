@@ -86,6 +86,7 @@ body.noside .body{grid-template-columns:minmax(0,1fr)}body.noside .side{display:
 body.notags .tags,body.notags #tagsec{display:none}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:9px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
 .toast.on{opacity:1}
+.kindb{position:absolute;left:10px;bottom:10px;background:var(--ink);color:#fff;font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 8px;border-radius:6px}
 /* Filters scroll with the page on desktop (no stuck inner scroll) */
 .side{position:relative;top:auto;max-height:none;overflow:visible}
 @media(max-width:860px){
@@ -111,6 +112,8 @@ body.guest #q,body.guest #sort,body.guest #tabs,body.guest #active{opacity:.6}
   <aside id="side" class="side" aria-label="Filters">
     <a class="brand" href="./"><div class="logo" aria-hidden="true">落</div><div><div class="bn" data-name></div><div class="bs">← All cars</div></div></a>
     <div class="stat" id="stat"><span>Loading listings…</span></div>
+    <h3>Listing type</h3>
+    <div class="seg" id="kind"></div>
     <h3>Price (USD, current bid)</h3>
     <div class="row2"><input class="in" id="pmin" inputmode="numeric" placeholder="Min $"><input class="in" id="pmax" inputmode="numeric" placeholder="Max $"></div>
     <h3>Ending within</h3>
@@ -169,7 +172,9 @@ let CARINFO={slug:CAR,name:CAR.toUpperCase(),short:CAR.toUpperCase(),engine:'Eng
 let GROUPS=[['all','All'],['aero','Body and aero'],['engine','Engine'],['chassis','Chassis and drivetrain'],['interior','Interior'],['other','Other']];
 const ENDS=[[0,'Any'],[1,'1 hour'],[6,'6 hours'],[24,'24 hours'],[72,'3 days']];
 let TOGGLES=[['spec','Chassis specific only'],['buy','Has buyout price'],['nobid','No bids yet'],['clean','Hide junk and repair'],['fresh','New in the last 24 h'],['stars','My watchlist'],['ended','Include ended']];
-const def={g:'all',q:'',sort:'end',min:'',max:'',end:0,t:{},parts:[],brands:[],conds:[],tags:[],m:'',hideTags:false,hideSide:false};
+const KINDS=[['all','All'],['part','Parts'],['car','Cars for sale']];
+const kindOf=i=>i.kind||'part';
+const def={kind:'all',g:'all',q:'',sort:'end',min:'',max:'',end:0,t:{},parts:[],brands:[],conds:[],tags:[],m:'',hideTags:false,hideSide:false};
 let S;try{S={...def,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){S={...def}}
 let stars;try{stars=new Set(JSON.parse(localStorage.getItem(KEY+'-stars')||'[]'))}catch(e){stars=new Set()}
 let D=null,FX=0.0067,shown=60,list=[],openBrands=false,openTags=false;
@@ -186,6 +191,7 @@ const partLabel=k=>(D.meta.parts.find(p=>p.key===k)||{label:k}).label;
 
 function matches(i,skip){
   const now=Date.now(),end=Date.parse(i.end);
+  if(skip!=='kind'&&S.kind&&S.kind!=='all'&&kindOf(i)!==S.kind)return false;
   if(skip!=='g'&&S.g!=='all'&&i.group!==S.g)return false;
   if(!S.t.ended&&end<=now)return false;
   if(S.q){const q=S.q.toLowerCase();if(!(i.en.toLowerCase().includes(q)||i.jp.toLowerCase().includes(q)||i.id===q))return false}
@@ -216,7 +222,9 @@ function render(){
   const base=D.items;
   const gc=count(base.filter(i=>matches(i,'g')),i=>i.group);
   $('tabs').innerHTML=GROUPS.filter(([k])=>k==='all'||gc.get(k)||S.g===k).map(([k,l])=>`<button data-g="${k}" aria-pressed="${S.g===k}">${l}<span class="c num">${k==='all'?[...gc.values()].reduce((a,b)=>a+b,0):gc.get(k)||0}</span></button>`).join('');
-  checks('parts','parts',count(base.filter(i=>matches(i,'parts')),i=>i.part),0,false,partLabel);
+  checks('parts','parts',count(base.filter(i=>matches(i,'parts')),i=>kindOf(i)==='car'?null:i.part),0,false,partLabel);
+  const kc=count(base.filter(i=>matches(i,'kind')),kindOf);
+  $('kind').innerHTML=KINDS.map(([k,l])=>`<button data-kind="${k}" aria-pressed="${(S.kind||'all')===k}">${l} <span class="num">${k==='all'?(kc.get('part')||0)+(kc.get('car')||0):kc.get(k)||0}</span></button>`).join('');
   checks('brands','brands',count(base.filter(i=>matches(i,'brands')),i=>i.brands),14,openBrands);
   checks('conds','conds',count(base.filter(i=>matches(i,'conds')),i=>i.cond),0,false,k=>k||'Not stated');
   list=base.filter(i=>matches(i));
@@ -227,8 +235,9 @@ function render(){
   const guest=!(window.RAKU&&RAKU.user);document.body.classList.toggle('guest',guest);
   const liveAll=base.filter(i=>Date.parse(i.end)>Date.now());window.RAKU_TOTAL=liveAll.length;
   $('sort').value=guest?'watch':S.sort;
-  if(guest)list=liveAll.sort((a,b)=>b.watch-a.watch).slice(0,GUEST_N);
+  if(guest)list=liveAll.filter(i=>kindOf(i)!=='car').sort((a,b)=>b.watch-a.watch).slice(0,GUEST_N);
   const chips=[];
+  if(S.kind&&S.kind!=='all')chips.push(['kind',S.kind==='car'?'Cars for sale':'Parts only']);
   if(S.q)chips.push(['q','“'+S.q+'”']);
   if(S.min!==''||S.max!=='')chips.push(['price',`$${S.min||0}–${S.max?'$'+S.max:'any'}`]);
   if(S.end)chips.push(['end','Ends within '+S.end+'h']);
@@ -254,7 +263,7 @@ function card(i){
   const mb=minBid(i);
   const src=i.photo?(/^https?:/.test(i.photo)?i.photo:PHOTO+i.photo):'';
   return `<article class="lot${hot?' soon':''}">
-<a class="ph" href="${yurl}" style="${sprite(i.img)}" aria-label="Open on Yahoo Auctions">${src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add('ok')" onerror="this.remove()">`:''}</a>
+<a class="ph" href="${yurl}" style="${sprite(i.img)}" aria-label="Open on Yahoo Auctions">${src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add('ok')" onerror="this.remove()">`:''}${kindOf(i)==='car'?'<span class="kindb">Car for sale</span>':''}</a>
 <b class="clock num${hot?' hot':''}" data-end="${esc(i.end)}">${left(i.end)}</b>
 <button class="star" data-star="${esc(i.id)}" aria-pressed="${stars.has(i.id)}" aria-label="Watchlist">${stars.has(i.id)?'★':'☆'}</button>
 <div class="px">
@@ -297,7 +306,8 @@ document.addEventListener('pointerdown',e=>{if(isGuest()&&e.target.closest('#sor
 document.addEventListener('raku-auth',()=>{if(D){shown=60;render()}});
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.g){S.g=d.g;shown=60}
+  if(d.kind){S.kind=d.kind;shown=60}
+  else if(d.g){S.g=d.g;shown=60}
   else if(d.m){S.m=S.m===d.m?'':d.m;shown=60}
   else if(d.end!==undefined&&b.closest('#ending')){S.end=+d.end;shown=60}
   else if(d.tag){const k=d.tag;S.tags=S.tags.includes(k)?S.tags.filter(x=>x!==k):[...S.tags,k];shown=60}
@@ -306,7 +316,7 @@ document.addEventListener('click',e=>{
   else if(d.more){if(d.more==='brands')openBrands=!openBrands;else openTags=!openTags}
   else if(d.star){const k=d.star;stars.has(k)?stars.delete(k):stars.add(k);save();b.setAttribute('aria-pressed',stars.has(k));b.textContent=stars.has(k)?'★':'☆';toast(stars.has(k)?'Added to watchlist':'Removed from watchlist');if(!S.t.stars){$('toggles').querySelector('[data-t=stars]').parentElement.querySelector('.c').textContent=stars.size;return}}
   else if(d.copy){navigator.clipboard?.writeText(d.copy).then(()=>toast('Copied '+d.copy),()=>toast('Auction ID: '+d.copy));return}
-  else if(d.rm){const k=d.rm;if(k==='all'){S={...def,sort:S.sort,g:S.g,t:{},hideTags:S.hideTags,hideSide:S.hideSide}}else if(k==='m')S.m='';else if(k==='q'){S.q='';$('q').value=''}else if(k==='price'){S.min=S.max='';$('pmin').value=$('pmax').value=''}else if(k==='end')S.end=0;else{const [a,v]=k.split(/:(.*)/s);if(a==='t')S.t[v]=false;else S[a]=S[a].filter(x=>x!==v)}}
+  else if(d.rm){const k=d.rm;if(k==='all'){S={...def,sort:S.sort,g:S.g,t:{},hideTags:S.hideTags,hideSide:S.hideSide}}else if(k==='m')S.m='';else if(k==='kind')S.kind='all';else if(k==='q'){S.q='';$('q').value=''}else if(k==='price'){S.min=S.max='';$('pmin').value=$('pmax').value=''}else if(k==='end')S.end=0;else{const [a,v]=k.split(/:(.*)/s);if(a==='t')S.t[v]=false;else S[a]=S[a].filter(x=>x!==v)}}
   else if(b.id==='moreLots'){shown+=60;draw();return}
   else if(b.id==='sbtn'){S.hideSide=!S.hideSide;sideView();save();return}
   else if(b.id==='tbtn'){S.hideTags=!S.hideTags;tagView();save();return}

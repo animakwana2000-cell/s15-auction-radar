@@ -1,6 +1,6 @@
 /* RAKU app worker: keeps the page shell on the device so the app opens instantly,
    and always asks the network first for listings so prices stay current. */
-const SHELL = 'raku-shell-v2';
+const SHELL = 'raku-shell-v3';
 const FILES = ['./', 'index.html', 'radar.html', 'frame.css?v=7', 'frame.js?v=3', 'auth.js?v=2', 'auth-config.js?v=2',
   'app.js?v=1', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
