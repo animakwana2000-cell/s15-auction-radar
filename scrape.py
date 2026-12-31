@@ -17,6 +17,7 @@ site/data/ and writes site/cars.json for the picker.
 """
 import json, os, re, shutil, sys, time, unicodedata, urllib.parse, urllib.request
 from cars import CARS, FITS, queries as car_queries
+import history
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
@@ -383,6 +384,7 @@ def sweep_car(car, tcache, fx, qcache):
         print(f"  [{slug}] no listings fetched; keeping the previous data.", file=sys.stderr)
         return None
 
+    history.record_live(items.values(), car)  # price history; prints and carries on if it fails
     translate([i["title"] for i in sorted(items.values(), key=lambda i: -(i.get("watchCount") or 0))], tcache)
     ids = sorted(items, key=lambda a: items[a].get("endTime", ""))
     pos = {}

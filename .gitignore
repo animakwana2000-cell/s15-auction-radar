@@ -10,3 +10,6 @@ cache/seen/
 cache/seen.json
 radar.log
 .DS_Store
+# Price history database, too big for the repo
+cache/history.db*
+cache/rare_tr.json

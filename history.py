@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""RAKU price history: every lot in one SQLite table, one row per auction.
+
+  live sweep  -> record_live()   status 'live', last seen price
+  sold pages  -> python3 history.py collect s15   status 'sold', final price
+
+Nothing is filtered out when saving: stores, bulk lots and multi-car titles are flagged instead,
+because a store sale still proves a part changed hands. Reports filter in SQL.
+"""
+import json, os, re, sqlite3, sys, time, urllib.parse
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DB = os.path.join(ROOT, "cache", "history.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS lots(
+  id TEXT NOT NULL, car TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+  price INTEGER, start_price INTEGER, buy_now INTEGER, bids INTEGER, watchers INTEGER, views INTEGER,
+  end_time TEXT, cond TEXT, category TEXT, part TEXT, brands TEXT, photo TEXT,
+  is_store INTEGER, retail INTEGER, bulk INTEGER, junk INTEGER, chassis INTEGER,
+  first_seen TEXT, last_seen TEXT, PRIMARY KEY(id, car));
+CREATE INDEX IF NOT EXISTS lots_car ON lots(car, status, part);
+CREATE TABLE IF NOT EXISTS pages(
+  car TEXT, query TEXT, b INTEGER, got INTEGER, total INTEGER, at TEXT, PRIMARY KEY(car, query, b));
+"""
+COLS = ("id car title status price start_price buy_now bids watchers views end_time cond category part brands photo "
+        "is_store retail bulk junk chassis first_seen last_seen").split()
+# A sold row is final: a later live sighting must not turn it back.
+UPSERT = (f"INSERT INTO lots({','.join(COLS)}) VALUES({','.join('?' * len(COLS))}) ON CONFLICT(id,car) DO UPDATE SET "
+          + ",".join(f"{c}=excluded.{c}" for c in COLS if c not in ("id", "car", "first_seen", "watchers", "views"))
+          + ",watchers=MAX(COALESCE(lots.watchers,0),COALESCE(excluded.watchers,0))"
+          + ",views=MAX(COALESCE(lots.views,0),COALESCE(excluded.views,0))"
+          + " WHERE NOT (lots.status='sold' AND excluded.status='live')")
+CODES = re.compile(r"(?<![a-z0-9])(?:r?p?s1[345]|180sx|b?c?n?r3[2345]|[ac]3[1-6]|z3[2-4]|y3[34]|jzx\d+|ae86|fd3s|fc3s|wc34|er34|hcr32)(?![0-9])")
+
+
+# Collector brands: spellings to search on Yahoo, and the pattern that proves the brand in a title.
+# Kept apart from scrape.BRANDS, where some keys are everyday words (work, feed, trust, border).
+COLLECTORS = {
+    "Nismo": (["ニスモ", "NISMO"], r"nismo|ニスモ"),
+    "Autech": (["オーテック", "AUTECH"], r"autech|オーテック"),
+    "Vertex": (["VERTEX", "ベルテックス"], r"vertex|ベルテックス"),
+    "BN Sports": (["BNスポーツ", "BN-SPORTS"], r"bn ?-?sports|bn ?スポーツ"),
+    "C-West": (["C-WEST", "シーウエスト"], r"c-?west|シーウ[エェ]スト"),
+    "URAS": (["URAS", "ユーラス"], r"(?<![a-z])uras|ユーラス"),
+    "326POWER": (["326POWER", "326パワー"], r"326 ?(power|パワー)"),
+    "D-MAX": (["D-MAX", "DMAX"], r"d-?max"),
+    "Top Secret": (["トップシークレット", "TOP SECRET"], r"top ?secret|トップシークレット"),
+    "Mine's": (["マインズ"], r"mine'?s(?![a-z])|マインズ"),
+    "Tommykaira": (["トミーカイラ", "TOMMYKAIRA"], r"tommy ?kaira|トミーカイラ"),
+    "Garage Mak": (["ガレージマック", "GARAGE MAK"], r"garage ?mak|ガレージマック"),
+    "GP Sports": (["GPスポーツ", "G-SONIC"], r"gp ?-?sports|gp ?スポーツ|g-?sonic"),
+    "Kazama": (["カザマ", "KAZAMA"], r"kazama|カザマ|風間"),
+    "ChargeSpeed": (["チャージスピード", "CHARGESPEED"], r"charge ?speed|チャージスピード"),
+    "INGS": (["イングス", "INGS"], r"(?<![a-z])ings(?![a-z])|イングス"),
+    "Do-Luck": (["DO-LUCK", "ドゥーラック"], r"do-?luck|ドゥーラック"),
+    "Impul": (["インパル", "IMPUL"], r"(?<![a-z])impul(?![a-z])|インパル"),
+}
+# Known-common searches: if the report calls these rare, the matching is broken, not the market.
+CONTROLS = ["純正 テールランプ", "HKS マフラー"]
+# Words sellers use for collector parts: discontinued, period-correct, rare. A seller's claim, not proof.
+CLAIMS = ["絶版", "廃盤", "当時物", "希少", "製造廃止"]
+# Documented discontinued or limited S15 parts, each checked on the linked page (2026-12-30).
+# find: what a sold title must match. JUN's name is short, so it must stand alone.
+CATALOG = {"s15": [
+    dict(part="JUN front lip spoiler (FRP)", no="8001W-N003", why="Discontinued, says JUN's own catalog",
+         url="https://junauto.co.jp/products/exterior/silvia_s15/index.en.html", find=r"(?<![a-z])jun(?![a-z]).*(リップ|スポイラー)|8001w-?n003", search=["JUN"]),
+    dict(part="JUN aero hood (FRP)", no="8006W-N007", why="Discontinued, says JUN's own catalog",
+         url="https://junauto.co.jp/products/exterior/silvia_s15/index.en.html", find=r"(?<![a-z])jun(?![a-z]).*ボンネット|8006w-?n007", search=[]),
+    dict(part="JUN rear GT wing (FRP)", no="8004W-N005", why="Discontinued, says JUN's own catalog",
+         url="https://junauto.co.jp/products/exterior/silvia_s15/index.en.html", find=r"(?<![a-z])jun(?![a-z]).*(ウイング|ウィング)|8004w-?n005", search=[]),
+    dict(part="Factory rear valance set (Spec-R Aero)", no="", why="Discontinued, says a US Nissan parts dealer",
+         url="https://nizmopartsplug.com/products/s15-silvia-oem-rear-valance-kit", find=r"^(?!.*(形状|純正(タイプ|風|ルック)|s ?14|s ?13|社外)).*(純正.*(リア|リヤ) ?(アンダー|バランス|スパッツ)|(リア|リヤ) ?(アンダー|スパッツ).*純正)", search=["純正 リアアンダー", "純正 リヤアンダー"]),
+    dict(part="Nismo combination meter", no="24810-RNS51", why="Limited-run reissue announced in August 2022",
+         url="https://kuruma-news.jp/post/548014", find=r"24810-?rns51|(nismo|ニスモ).*(フルスケール|コンビネーション|280 ?km|スピード) ?/?h? ?(メーター)?", search=[]),
+]}
+
+
+def connect(path=DB):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    con = sqlite3.connect(path)
+    con.executescript(SCHEMA)
+    return con
+
+
+def row(it, car, status, now):
+    import scrape as S
+    t = S.norm(it.get("title"))
+    etc = dict(p.split("=", 1) for p in (it.get("etc") or "").split(",") if "=" in p)
+    num = lambda v: int(v) if str(v or "").isdigit() else None
+    path = it.get("categoryPath") or []
+    kind = "car" if any(c.get("id") == S.CARS_CAT for c in path) else "part"
+    part = S.tag(it, "other", car, kind)[0]
+    brands = [n for n, (_, rx) in COLLECTORS.items() if re.search(rx, t)]
+    sel = it.get("seller") or {}
+    return (it["auctionId"], car["slug"], it.get("title") or "", status, it.get("price"), it.get("initPriceNoTax"),
+            it.get("buyNowPrice") or None, it.get("bidCount") or 0, it.get("watchCount") or num(etc.get("w")), num(etc.get("pv")),
+            it.get("endTime"), it.get("itemCondition"), " > ".join(c["name"] for c in path[2:]), part, "|".join(brands),
+            S.photo_url(it.get("imageUrl")), int(bool(sel.get("isStore") or it.get("isShoppingItem"))), int(bool(S.RETAIL.search(t))),
+            int(bool(S.BULK.search(t)) or (it.get("startQuantity") or 1) > 1), int(bool(S.JUNK.search(t))),
+            len(set(CODES.findall(t))), now, now)
+
+
+def record(items, car, status, path=DB):
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    con = connect(path)
+    try:
+        with con:  # one transaction
+            con.executemany(UPSERT, [row(i, car, status, now) for i in items if i.get("auctionId")])
+    finally:
+        con.close()
+
+
+def record_live(items, car):
+    """Called by the hourly sweep. A database problem must never stop the site updating."""
+    try:
+        record(items, car, "live")
+    except Exception as e:
+        print(f"  [{car['slug']}] price history not saved: {e}", file=sys.stderr)
+
+
+def sold_page(q, b):
+    import scrape as S
+    u = "https://auctions.yahoo.co.jp/closedsearch/closedsearch?" + urllib.parse.urlencode(
+        {"p": q, "va": q, "b": b, "auccat": S.PARTS_CAT})
+    html = S.get(u)
+    m = re.search(rb'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html or b"", re.S)
+    if not m:
+        return None, None
+    L = json.loads(m.group(1))["props"]["pageProps"]["initialState"]["search"]["items"]["listing"]
+    return L.get("items") or [], L.get("totalResultsAvailable")
+
+
+def collect(car, queries, budget=3000, delay=3.0):
+    """Sold listings, one page at a time. Pages already saved are skipped, so it can stop and resume."""
+    start = time.time()
+    for q in queries:
+        b, total = 1, None
+        while True:
+            con = connect()
+            old = con.execute("SELECT got,total FROM pages WHERE car=? AND query=? AND b=?", (car["slug"], q, b)).fetchone()
+            con.close()
+            if old:
+                got, total = old
+            else:
+                if time.time() - start > budget:
+                    print("time budget used; run again to resume"); return False
+                items, total = sold_page(q, b)
+                if items is None:
+                    print(f"stopped at {q} b={b}: page did not load; run again to resume"); return False
+                record(items, car, "sold")
+                got = len(items)
+                con = connect()
+                with con: con.execute("INSERT OR REPLACE INTO pages VALUES(?,?,?,?,?,?)", (car["slug"], q, b, got, total, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+                con.close(); time.sleep(delay)
+            b += 50
+            if not total or b > total:
+                break
+        print(f"{q}: {total} sold on Yahoo", flush=True)
+    return True
+
+
+# Parts worth naming exactly. First match wins; anything else falls back to part number, then brand + part type.
+NAMED = {"s15": [
+    ("Factory door visors (G3800-85F00)", r"g3800-?85f00|純正.*(ドア|サイド) ?バイザー"),
+    ("Nismo pedal set", r"(nismo|ニスモ).*ペダル ?(カバー|パッド|セット)"),
+    ("Nismo 280 km/h meter (24810-RNS51)", r"24810-?rns51|(nismo|ニスモ).*(フルスケール|280 ?km|スピードメーター|コンビネーションメーター)"),
+    ("Nismo reinforced 6-speed gearbox (32010-RRS50)", r"32010-?rrs50|(nismo|ニスモ).*強化ミッション(?!マウント)"),
+    ("Nismo old-logo sports exhaust (B0100-90F25)", r"b0100-?90f25|(nismo|ニスモ).*旧ロゴ.*マフラー"),
+    ("Nismo one-piece driveshaft", r"(?=.*(nismo|ニスモ))(?=.*プロペラシャフト)(?=.*1軸)(?!.*2軸)"),
+    ("Nismo suspension kit", r"(nismo|ニスモ).*(サスキット|サスペンションキット|s-?tune|純正op)|純正op.*(nismo|ニスモ).*サス"),
+    ("Autech SR20DE engine", r"(?=.*(autech|オーテック))(?=.*(エンジン本体|エンジン コンピューター/ハーネス))"),
+    ("Autech FGK/Fujitsubo header", r"(?=.*(autech|オーテック))(?=.*(エキマニ|エキゾーストマニ|タコ足|蛸足))"),
+    ("Autech gauge cluster", r"(?=.*(autech|オーテック))(?=.*メーター)"),
+    ("Autech red-stitch seat", r"(?=.*(autech|オーテック))(?=.*シート)(?!.*カバー)"),
+    ("Autech red-stitch steering wheel", r"(?=.*(autech|オーテック))(?=.*(ハンドル|ステアリング))"),
+    ("Autech ECU", r"(?=.*(autech|オーテック))(?=.*(ecu|コンピュータ))"),
+    ("C-West N1 front bumper", r"c-?west.*フロント ?バンパー"),
+    ("326POWER Chakuriki damper set", r"チャクリキダンパー(?! ?用)"),
+    ("GP Sports EXAS exhaust", r"(gp ?-?sports|gp ?スポーツ).*exas|exas.*(gp ?-?sports|gp ?スポーツ)"),
+]}
+PARTNO = re.compile(r"(?<![a-z0-9])(\d{5})-?((?=[a-z0-9]*[a-z])[a-z0-9]{5})(?![a-z0-9])")
+# Checked by eye on 2026-12-30: mixed or uncertain items that should not be called rare
+DOUBT = {"s15": {"INGS · Wing / spoiler", "GP Sports · Exhaust", "Nismo one-piece driveshaft"}}
+THIS_CAR = {"s15": r"(?<![a-z0-9])s ?15(?![0-9])"}
+
+
+def report(car, path=DB):
+    """Rare-part ranking from sold listings only. Every group keeps the listings behind it."""
+    import scrape as S
+    slug = car["slug"]
+    label = {p[0]: p[1] for p in S.PARTS}
+    con = connect(path); con.row_factory = sqlite3.Row
+    rows = [dict(r) for r in con.execute("SELECT * FROM lots WHERE car=? AND status='sold' AND junk=0 AND part<>'car'", (slug,))]
+    total = con.execute("SELECT COUNT(*) FROM lots WHERE car=? AND status='sold'", (slug,)).fetchone()[0]
+    mine = re.compile(THIS_CAR[slug]); named = [(n, re.compile(r)) for n, r in NAMED.get(slug, [])]
+    use = []
+    for r in rows:
+        # words after "検索" (search) are bait for other searches, not what is for sale
+        r["t"] = re.split(r"[\[({【『<(]? ?検索", S.norm(r["title"]))[0] or S.norm(r["title"])
+        if not mine.search(r["t"]):
+            continue
+        r["group"] = None
+        if r["chassis"] <= 3 and not r["bulk"] and "汎用" not in r["t"]:   # longer code lists are fits-everything adverts
+            brands = [b for b in r["brands"].split("|") if b and re.search(COLLECTORS[b][1], r["t"])]
+            brands = [b for b in brands if b != "Autech"]
+            r["brand"] = brands[0] if brands else ""
+            m = PARTNO.search(r["t"])
+            hit = next((n for n, rx in named if rx.search(r["t"])), None)
+            if hit: r["group"] = hit
+            elif brands and m: r["group"] = f"{brands[0]} {label.get(r['part'], 'part')} ({m.group(1)}-{m.group(2).upper()})"
+            elif brands: r["group"] = f"{brands[0]} · {label.get(r['part'], 'other')}"
+        use.append(r)
+    con.execute("CREATE TEMP TABLE g(name TEXT, part TEXT, id TEXT, price INT, bids INT, watchers INT, is_store INT, is_new INT, end_time TEXT)")
+    con.executemany("INSERT INTO g VALUES(?,?,?,?,?,?,?,?,?)", [(r["group"], r["part"], r["id"], r["price"], r["bids"], r["watchers"],
+                    r["is_store"], int(r["cond"] == "NEW"), r["end_time"]) for r in use])
+    # The usual price of each part type, from every S15 sale collected
+    med = {r[0]: r[1] for r in con.execute("""SELECT part, AVG(price) FROM (SELECT part, price, ROW_NUMBER() OVER(PARTITION BY part ORDER BY price) n,
+             COUNT(*) OVER(PARTITION BY part) c FROM g) WHERE n IN ((c+1)/2,(c+2)/2) GROUP BY part""")}
+    groups = con.execute("""SELECT name, COUNT(*) sold, MIN(price) lo, MAX(price) hi, CAST(AVG(price) AS INT) avg, MAX(bids) bids,
+             MAX(watchers) watchers, SUM(is_store AND is_new) shop_new, MAX(end_time) last, MIN(part) part
+             FROM g WHERE name IS NOT NULL GROUP BY name""").fetchall()
+    out = []
+    by = {}
+    for r in use: by.setdefault(r["group"], []).append(r)
+    for g in groups:
+        d = dict(g); usual = med.get(d["part"]) or d["avg"]
+        d["vs_usual"] = round(d["avg"] / usual, 1) if usual else None
+        v = d["vs_usual"] or 0
+        wanted = v >= 2 or (v >= 1 and ((d["watchers"] or 0) >= 10 or d["bids"] >= 5))
+        # Same brand and part type sold under other names: could be this very part without its number
+        d["similar"] = sum(1 for r in use if r.get("brand") and r["brand"] == by[d["name"]][0].get("brand") and r["part"] == d["part"] and r["group"] != d["name"])
+        vague = d["name"] in DOUBT.get(slug, ()) or d["name"].endswith("· other") or ("(" in d["name"] and d["name"] not in {n for n, _ in NAMED.get(slug, [])} and d["similar"] >= 3)
+        if d["shop_new"]: d["tier"] = "new"                       # a shop still sells it new
+        elif d["sold"] <= 3 and wanted: d["tier"] = "unsure" if vague else "rare"
+        elif d["sold"] <= 3: d["tier"] = "quiet"                  # few sales, but nobody chased it
+        elif (d["vs_usual"] or 0) >= 2 or d["avg"] >= 100000: d["tier"] = "collector"  # dear, but it turns up
+        else: d["tier"] = "common"
+        d["lots"] = [{k: r[k] for k in ("id", "title", "price", "bids", "watchers", "end_time", "cond", "photo", "is_store")}
+                     for r in sorted(by[d["name"]], key=lambda r: r["end_time"], reverse=True)[:12]]
+        out.append(d)
+    out.sort(key=lambda d: (["rare", "unsure", "collector", "quiet", "new", "common"].index(d["tier"]), -(d["watchers"] or 0) - 3 * d["bids"]))
+    ghosts = []
+    for c in CATALOG.get(slug, []):
+        rx = re.compile(c["find"])
+        hits = sorted((r for r in use if rx.search(r["t"])), key=lambda r: r["end_time"], reverse=True)
+        ghosts.append({**{k: c[k] for k in ("part", "no", "why", "url")}, "sold": len(hits),
+                       "lots": [{k: r[k] for k in ("id", "title", "price", "end_time")} for r in hits[:5]]})
+    # Sellers' own words: discontinued / period-correct, one car only, not already ranked above
+    said = [r for r in use if re.search("絶版|廃盤|当時物|製造廃止", r["t"]) and r["chassis"] <= 2 and not r["bulk"] and not (r["is_store"] and r["cond"] == "NEW")]
+    ranked = {r["id"] for g in out if g["tier"] in ("rare", "collector") for r in by[g["name"]]}
+    said = sorted((r for r in said if r["id"] not in ranked), key=lambda r: -(3 * r["bids"] + (r["watchers"] or 0)))[:24]
+    claims = [{**{k: r[k] for k in ("id", "title", "price", "bids", "watchers", "end_time", "photo")}, "part": label.get(r["part"], "Other")} for r in said]
+    cnt = {}
+    for r in use: cnt[r["part"]] = cnt.get(r["part"], 0) + 1
+    types = sorted(({"part": label[k], "sold": n, "usual": round(med[k])} for k, n in cnt.items() if k in label and n >= 10), key=lambda x: -x["sold"])
+    # English titles for what the page shows (kept in their own small cache)
+    tr = S.load("rare_tr.json", {})
+    show = [l for g in out if g["tier"] in ("rare", "collector", "unsure") for l in g["lots"]] + claims + [l for g in ghosts for l in g["lots"]]
+    S.translate([l["title"] for l in show], tr); S.save("rare_tr.json", tr)
+    for l in show: l["en"] = tr.get(l["title"], "")
+    ends = [r["end_time"] for r in rows]
+    con.close()
+    return {"car": slug, "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "collected": total, "used": len(use),
+            "from": min(ends), "to": max(ends), "groups": out, "types": types, "claims": claims, "claims_all": sum(1 for r in use if re.search("絶版|廃盤|当時物|製造廃止", r["t"])), "catalog": ghosts}
+
+
+def main():
+    import cars
+    slug = sys.argv[2] if len(sys.argv) > 2 else "s15"
+    car = next(c for c in cars.CARS if c["slug"] == slug)
+    car["_rel"] = re.compile(car["rel"]); car["_spec"] = re.compile(car.get("spec") or car["rel"])
+    if sys.argv[1:2] == ["collect"]:
+        qs = [f"{car['short']} {k}" for keys, _ in COLLECTORS.values() for k in keys] + [f"{car['short']} {k}" for k in CONTROLS + CLAIMS + [k for c in CATALOG.get(slug, []) for k in c["search"]]]
+        sys.exit(0 if collect(car, qs) else 1)
+    if sys.argv[1:2] == ["report"]:
+        d = report(car)
+        d["fx"] = (__import__("scrape").load("fx.json", {"usd": 0.0067}))["usd"]
+        os.makedirs(os.path.join(ROOT, "site", "data"), exist_ok=True)
+        with open(os.path.join(ROOT, "site", "data", f"rare-{slug}.json"), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"{d['collected']} sold lots, {d['used']} used, {len(d['groups'])} parts"); return
+    print("usage: history.py collect|report <car>")
+
+
+if __name__ == "__main__":
+    main()
