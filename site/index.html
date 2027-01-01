@@ -60,6 +60,7 @@ dialog.garage[open]{display:flex;flex-direction:column;max-height:min(680px,calc
       <label class="find"><input id="q" type="search" placeholder="Find a car" aria-label="Find a car"><span aria-hidden="true">→</span></label>
       <nav class="nav" id="makers" aria-label="Maker"></nav>
       <a class="catlink" href="catalog.html">Sold parts catalog <span aria-hidden="true">→</span></a>
+      <a class="catlink" href="#ship">Shipping estimator <span aria-hidden="true">↓</span></a>
       <div class="foot">
         <div class="lbl">Update cycle</div>
         <div class="fl"><span>Every car</span><span>Hourly</span></div>
@@ -71,6 +72,7 @@ dialog.garage[open]{display:flex;flex-direction:column;max-height:min(680px,calc
       <div class="head"><h2 id="title">All cars</h2><span class="era num" id="count"></span></div>
       <p class="lead">Private sellers on <b>Yahoo! Auctions Japan</b>, translated and priced in dollars. Pick a chassis.</p>
       <div id="list"><p class="empty">Loading cars…</p></div>
+      <section id="ship" data-type="car"></section>
     </main>
   </div>
   <div class="foot2"><span>© 2026 <span data-name></span></span><a href="credits.html" style="color:inherit">Photo credits</a><span>Tokyo → Orlando</span></div>
@@ -79,6 +81,7 @@ dialog.garage[open]{display:flex;flex-direction:column;max-height:min(680px,calc
 <script src="garage.js?v=2"></script>
 <script type="module" src="auth.js?v=3"></script>
 <script src="app.js?v=1"></script>
+<script src="ship.js?v=1"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
