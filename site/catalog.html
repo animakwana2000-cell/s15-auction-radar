@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sold parts catalog · RAKU</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="frame.css?v=7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#fafafa">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RAKU">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style>
+.side .in,.side select{width:100%}
+.fld{display:block;font-size:12.5px;color:var(--mute)}
+.fld .in{display:block;margin-top:5px;color:var(--ink)}
+.in{border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:400 14px Inter,sans-serif;background:#fff;min-height:38px;min-width:0}
+.side .note{font-size:12px;color:var(--mute);margin:0}
+.main{padding-bottom:40px}
+.intro{color:var(--mute);max-width:64ch;margin:6px 0 18px}
+.intro b{color:var(--ink);font-weight:500}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;padding:0;border-bottom:1px solid var(--line)}
+th button{all:unset;box-sizing:border-box;width:100%;padding:11px 14px;font-size:12.5px;font-weight:500;color:var(--mute);cursor:pointer;white-space:nowrap}
+th button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:6px}
+th[aria-sort] button{color:var(--ink)}
+th[aria-sort=descending] button::after{content:" ↓"}th[aria-sort=ascending] button::after{content:" ↑"}
+td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.r,.r button{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{display:block;color:var(--mute);font-size:12.5px}
+.more{text-align:center;padding:22px 0}
+.more button,.lockbox button{border:0;background:var(--ink);color:#fff;border-radius:999px;padding:11px 22px;font:500 14px Inter,sans-serif;cursor:pointer}
+.lockbox{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:30px 20px;margin-top:16px;border:1px dashed #cfcfcf;border-radius:16px}
+.lockbox b{font-size:17px;font-weight:600}.lockbox span{color:var(--mute);font-size:14px}
+@media(max-width:860px){.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.body{grid-template-columns:minmax(0,1fr)}
+ .opt{display:none}td,th button{padding-left:10px;padding-right:10px}}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="host" data-host></div><div class="tclock"><kbd>⌘K</kbd><span class="tz" id="local">LOCAL --:--</span><span class="tz" id="tokyo">TOKYO --:--</span><span class="fxr" id="fxr" title="Yen to dollar, refreshed every hour">¥10,000 = $--</span></div></div>
+  <div class="body">
+  <aside class="side" aria-label="Catalog filters">
+    <a class="brand" href="./"><div class="logo" aria-hidden="true">落</div><div><div class="bn" data-name></div><div class="bs">← All cars</div></div></a>
+    <label class="fld">Car<select class="in" id="car"></select></label>
+    <label class="fld">Search<input class="in" id="q" type="search" placeholder="Nismo, bumper, 24810…"></label>
+    <label class="fld">Section<select class="in" id="grp"><option value="">All parts</option><option value="aero">Body and aero</option><option value="engine">Engine</option><option value="chassis">Chassis and drivetrain</option><option value="interior">Interior</option><option value="other">Everything else</option></select></label>
+    <a class="fld" id="live" href="#">See live lots for this car</a>
+    <p class="note">Each row is a brand and part type, or an exact part number when the seller gave one. Averages mix new and used, stores and private sellers. Bulk lots and whole cars are left out.</p>
+  </aside>
+  <main class="main">
+    <div class="head"><h2 id="title">Sold parts catalog</h2><span class="era num" id="headct"></span></div>
+    <p class="intro" id="intro">Loading sales…</p>
+    <div id="out"></div>
+  </main>
+  </div>
+</div>
+<script src="frame.js?v=3"></script>
+<script type="module" src="auth.js?v=2"></script>
+<script src="app.js?v=1"></script>
+<script>
+const $=i=>document.getElementById(i), P=new URLSearchParams(location.search);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let D=null,fx=0,cars=[],car=P.get('car')||'s15',sort='sold',dir=-1,shown=100;
+const GUEST=20;
+const usd=y=>{const d=y*fx;return '$'+(d<10?d.toFixed(2):Math.round(d).toLocaleString('en-US'))}, yen=y=>'¥'+y.toLocaleString('en-US');
+const day=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const name=p=>(p[2]?(p[2]==='Genuine (OEM)'?'Factory (OEM)':p[2])+' · ':'')+p[0];
+const KEY={part:p=>name(p).toLowerCase(),sold:p=>p[4],avg:p=>p[5],last:p=>p[8]};
+const guest=()=>!(window.RAKU&&RAKU.user);
+function draw(){
+  if(!D)return;
+  const g=guest(), q=g?'':$('q').value.trim().toLowerCase(), gr=g?'':$('grp').value, s=g?'sold':sort, di=g?-1:dir;
+  $('q').disabled=$('grp').disabled=g;
+  const rows=D.parts.filter(p=>(!gr||p[1]===gr)&&(!q||q.split(/\s+/).every(w=>(name(p)+' '+p[3]).toLowerCase().includes(w))))
+    .sort((a,b)=>{const x=KEY[s](a),y=KEY[s](b);return (x<y?-1:x>y?1:0)*di||b[4]-a[4]});
+  const cut=rows.slice(0,g?GUEST:shown);
+  const th=(k,l,c='')=>`<th class="${c}"${s===k?` aria-sort="${di<0?'descending':'ascending'}"`:''}><button data-s="${k}">${l}</button></th>`;
+  $('out').innerHTML=(rows.length?`<div class="tw"><table><thead><tr>${th('part','Part')}${th('sold','Sold','r')}${th('avg','Avg closing price','r')}<th class="r opt"><button tabindex="-1" style="cursor:default">Low to high</button></th>${th('last','Last sold','r opt')}</tr></thead><tbody>${cut.map(p=>`<tr><td>${esc(name(p))}${p[3]?`<small>Part no. ${esc(p[3])}</small>`:p[2]?'':'<small>No brand named</small>'}</td><td class="r">${p[4].toLocaleString()}</td><td class="r">${usd(p[5])}<small>${yen(p[5])}</small></td><td class="r opt">${p[4]>1?usd(p[6])+' to '+usd(p[7]):'One sale'}</td><td class="r opt">${day(p[8])}</td></tr>`).join('')}</tbody></table></div>`:'<p class="intro">No sold parts match. Try a shorter search.</p>')
+   +(g&&rows.length>GUEST?`<div class="lockbox"><b>You’re seeing the ${GUEST} best sellers of ${rows.length.toLocaleString()} parts</b><span>A free account shows the full catalog, with search and sorting.</span><button id="join">Create free account</button></div>`
+     :!g&&rows.length>shown?`<div class="more"><button id="more">Show 100 more of ${(rows.length-shown).toLocaleString()}</button></div>`:'');
+  $('headct').textContent=rows.length.toLocaleString()+' parts';
+}
+async function load(){
+  const c=cars.find(x=>x.slug===car)||{name:car}; $('car').value=car; $('title').textContent=c.name+' sold parts'; $('live').href='radar.html?car='+encodeURIComponent(car);
+  D=null;shown=100;$('out').innerHTML='';$('headct').textContent='';$('intro').textContent='Loading sales…';
+  const want=car;
+  try{const r=await fetch('data/catalog-'+encodeURIComponent(car)+'.json',{cache:'no-store'});
+    if(want!==car)return;
+    if(r.status===404){$('intro').textContent='No closing prices for this car yet. They are added hour by hour, so check back later today.';return}
+    if(!r.ok)throw 0; const d=await r.json(); if(want!==car)return; D=d;
+    $('intro').innerHTML=D.sales?`<b>${D.sales.toLocaleString()} sales</b> on Yahoo! Auctions Japan, ${day(D.from)} to ${day(D.to)}. ${D.complete?'This is everything Yahoo still showed when counting began, plus every sale found since.':'Older sales are still being added, so these counts will grow.'}`:'No parts sales found for this car yet.';
+    draw();
+  }catch{if(want===car)$('intro').textContent='The sales data did not load. Refresh to try again.'}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='join')RAKU.gate('Create a free account to see the full catalog');
+  else if(b.id==='more'){shown+=100;draw()}
+  else if(b.dataset.s){if(guest()){RAKU.gate('Create a free account to sort the catalog');return}
+    const k=b.dataset.s;dir=sort===k?-dir:(k==='part'?1:-1);sort=k;draw();document.querySelector(`[data-s="${k}"]`)?.focus()}});
+$('car').addEventListener('change',()=>{car=$('car').value;history.replaceState(null,'','?car='+car);load()});
+$('q').addEventListener('input',()=>{shown=100;draw()});$('grp').addEventListener('change',()=>{shown=100;draw()});
+document.addEventListener('raku-auth',draw);
+fetch('cars.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{cars=d.cars;fx=d.fx.usd;
+  $('car').innerHTML=cars.map(c=>`<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join('');
+  if(!cars.some(c=>c.slug===car))car='s15';load()}).catch(()=>{$('intro').textContent='The car list did not load. Refresh to try again.'});
+</script>
+</body>
+</html>

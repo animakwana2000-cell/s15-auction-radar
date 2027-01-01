@@ -112,6 +112,7 @@ body.guest #q,body.guest #sort,body.guest #tabs,body.guest #active{opacity:.6}
   <aside id="side" class="side" aria-label="Filters">
     <a class="brand" href="./"><div class="logo" aria-hidden="true">落</div><div><div class="bn" data-name></div><div class="bs">← All cars</div></div></a>
     <div class="stat" id="stat"><span>Loading listings…</span></div>
+    <a id="catlink" href="catalog.html" style="color:var(--ink);font-weight:500">See sold prices for this car →</a>
     <h3>Listing type</h3>
     <div class="seg" id="kind"></div>
     <h3>Price (USD, current bid)</h3>
@@ -166,6 +167,7 @@ body.guest #q,body.guest #sort,body.guest #tabs,body.guest #active{opacity:.6}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const CAR=(new URLSearchParams(location.search).get('car')||'s15').toLowerCase();
+document.getElementById('catlink').href='catalog.html?car='+encodeURIComponent(CAR);
 if(!/^[a-z0-9]{2,20}$/.test(CAR))location.replace('./');
 const KEY=CAR==='s15'?'s15r':'jr-'+CAR;
 let CARINFO={slug:CAR,name:CAR.toUpperCase(),short:CAR.toUpperCase(),engine:'Engine'};

@@ -10,7 +10,7 @@ when the last seen bid was stored; reports ignore them, and a lot that sells is 
 Nothing is filtered out when saving: stores, bulk lots and multi-car titles are flagged instead,
 because a store sale still proves a part changed hands. Reports filter in SQL.
 """
-import json, os, re, sqlite3, sys, time, urllib.parse
+import json, os, re, shutil, sqlite3, sys, time, urllib.parse
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +27,7 @@ CREATE INDEX IF NOT EXISTS lots_car ON lots(car, status, part);
 CREATE TABLE IF NOT EXISTS pages(
   car TEXT, query TEXT, b INTEGER, got INTEGER, total INTEGER, at TEXT, PRIMARY KEY(car, query, b));
 CREATE TABLE IF NOT EXISTS closings(car TEXT PRIMARY KEY, newest TEXT, checked TEXT);
+CREATE TABLE IF NOT EXISTS backfill(car TEXT PRIMARY KEY, next INTEGER, done INTEGER);
 """
 COLS = ("id car title status price start_price buy_now bids watchers views end_time cond category part brands photo "
         "is_store retail bulk junk chassis first_seen last_seen").split()
@@ -157,6 +158,113 @@ def new_sales(car, pages=8, delay=3.0, path=DB):
     return saved
 
 
+DEEPEST = 15000  # Yahoo refuses pages past this many sales
+
+
+def fill_back(cars, pages=40, until=None, delay=3.0, path=DB):
+    """Older sales, a few pages an hour, until each car has everything Yahoo still shows (180 days).
+    New sales push old ones deeper, so carrying on from the last page can repeat lots but never skip any."""
+    con = connect(path)
+    st = {c: (b, d) for c, b, d in con.execute("SELECT car, next, done FROM backfill")}
+    con.close()
+    touched = set()
+    for car in cars:
+        b, done = st.get(car["slug"], (1, 0))
+        rel, bad = re.compile(car["rel"]), re.compile(car["bad"]) if car.get("bad") else None
+        import scrape as S
+        while not done:
+            if pages <= 0 or (until and time.time() > until):
+                return touched
+            items, total = sold_page(car["q"], b)
+            pages -= 1
+            if items is None:
+                print(f"  [{car['slug']}] older sales did not load; trying again next hour", file=sys.stderr); return touched
+            record([i for i in items if rel.search(S.norm(i.get("title"))) and not (bad and bad.search(S.norm(i.get("title"))))], car, "sold", path)
+            b += 50; done = int(not items or b > min(total or 0, DEEPEST)); touched.add(car["slug"])
+            con = connect(path)
+            with con: con.execute("INSERT OR REPLACE INTO backfill VALUES(?,?,?)", (car["slug"], b, done))
+            con.close(); time.sleep(delay)
+    return touched
+
+
+def have_sales(path=DB):
+    con = connect(path)
+    try: return {r[0] for r in con.execute("SELECT DISTINCT car FROM lots WHERE status='sold'")}
+    finally: con.close()
+
+
+def hourly(cars, until=None, path=DB, out=None):
+    """Everything the hourly run does with sales. A problem here must never stop the site updating."""
+    touched = record_closings(cars, path=path)
+    try:
+        touched |= fill_back(cars, until=until, path=path)
+    except Exception as e:
+        print(f"Older sales not saved: {e}", file=sys.stderr)
+    keep = os.path.join(os.path.dirname(path), "catalog")  # cache/ survives between GitHub runs; site/data/ does not
+    for car in cars:
+        if car["slug"] in touched or (car["slug"] in have_sales(path) and not os.path.exists(os.path.join(keep, f"catalog-{car['slug']}.json"))):
+            try:
+                write_catalog(car, path, keep)
+            except Exception as e:
+                print(f"  [{car['slug']}] catalog not updated: {e}", file=sys.stderr)
+    if os.path.isdir(keep):
+        shutil.copytree(keep, out or os.path.join(ROOT, "site", "data"), dirs_exist_ok=True)
+    print(f"Catalog updated for {len(touched)} cars: {', '.join(sorted(touched))}")
+
+
+# Part types the live radar files under "other". Only the catalog uses these; first match wins.
+MORE_PARTS = [(n, re.compile(r)) for n, r in [
+    ("Tie rods / rack ends", r"タイロッド|ラックエンド|ラック ?ブーツ"), ("Steering rack", r"ステアリングラック|ラック ?& ?ピニオン|ギアボックス|ギヤボックス"),
+    ("Gearbox", r"ミッション(?!.*マウント)|トランスミッション"), ("Mounts / bushings", r"マウント|ブッシュ"),
+    ("Subframe / crossmember", r"メンバー"), ("Hubs / bearings", r"ハブ|ベアリング"), ("Wheel spacers", r"スペーサー|ワイトレ|ワイドトレッド"),
+    ("Springs", r"スプリング|ダウンサス|バネ"), ("Sway bars", r"スタビ"), ("Strut bars / bracing", r"タワーバー|補強|ロールケージ|ロールバー"),
+    ("Roof spoiler", r"ルーフ"), ("Trunk", r"トランク"), ("Doors", r"ドア"), ("Grille", r"グリル"), ("Badges / emblems", r"エンブレム"),
+    ("Bumper (front or rear not stated)", r"バンパー"), ("Aero kit", r"エアロ"), ("Glass / windows", r"ガラス|ウインドウ|ウィンドウ"),
+    ("Wipers", r"ワイパー"), ("Wheels / tires", r"ホイール|タイヤ|ナット|ハブボルト"), ("Air conditioning", r"エアコン|コンプレッサー"),
+    ("Alternator / starter", r"オルタネーター|セルモーター|スターター"), ("Ignition / plugs", r"イグニッション|コイル|プラグ|ディスビ"),
+    ("Filters / fluids", r"フィルター|オイル|エレメント"), ("Belts / pulleys", r"ベルト|プーリー"), ("Gaskets / seals", r"ガスケット|パッキン|シール"),
+    ("Hoses / lines", r"ホース|ライン"), ("Sensors", r"センサー"), ("Wiring / switches", r"ハーネス|配線|スイッチ|リレー"),
+    ("Keys / locks", r"キー|ロック"), ("Audio / navigation", r"オーディオ|ナビ|スピーカー"), ("Floor mats", r"マット"), ("Weatherstrips / moldings", r"モール|ウェザー"),
+]]
+# Maker part numbers: Nissan, Toyota, Mitsubishi style 12345-AB123 (PARTNO) is enough to tell two parts apart
+
+
+def write_catalog(car, path=DB, out=None):
+    """Every kind of part sold for one car: how many, and the average closing price. Totals only, no listings."""
+    import scrape as S
+    label = {p[0]: (p[1], p[2]) for p in S.PARTS}
+    keys = [(n, [re.compile(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])") if k.isascii() else re.compile(re.escape(k)) for k in ks]) for n, ks in S.BRANDS]
+    spec = re.compile(car.get("spec") or car["rel"])
+    con = connect(path)
+    rows = con.execute("SELECT title, part, price, end_time FROM lots WHERE car=? AND status='sold' AND junk=0 AND bulk=0 AND part<>'car' AND price>0", (car["slug"],)).fetchall()
+    g, unsorted = [], 0
+    for title, part, price, end in rows:
+        t = re.split(r"[\[({【『<(]? ?検索", S.norm(title))[0]  # words after "検索" (search) are bait
+        if not spec.search(t):
+            continue
+        kind, group = label.get(part, (None, None))
+        if not kind:
+            kind, group = next((n for n, rx in MORE_PARTS if rx.search(t)), "Other parts"), "other"
+        found = [n for n, rxs in keys if any(rx.search(t) for rx in rxs)]
+        brand = next((b for b in found if b != "Genuine (OEM)"), found[0] if found else "")
+        m = PARTNO.search(t)
+        g.append((kind, group, brand, f"{m.group(1)}-{m.group(2).upper()}" if m else "", price, datetime.fromisoformat(end).astimezone(timezone.utc).isoformat()[:10]))
+    con.execute("CREATE TEMP TABLE c(kind TEXT, grp TEXT, brand TEXT, no TEXT, price INT, day TEXT)")
+    con.executemany("INSERT INTO c VALUES(?,?,?,?,?,?)", g)
+    parts = con.execute("""SELECT kind, grp, brand, no, COUNT(*), CAST(ROUND(AVG(price)) AS INT), MIN(price), MAX(price), MAX(day)
+                           FROM c GROUP BY kind, brand, no ORDER BY COUNT(*) DESC, AVG(price) DESC""").fetchall()
+    first, last = con.execute("SELECT MIN(day), MAX(day) FROM c").fetchone()
+    done = (con.execute("SELECT done FROM backfill WHERE car=?", (car["slug"],)).fetchone() or [0])[0]
+    con.close()
+    d = {"car": car["slug"], "sales": len(g), "from": first, "to": last, "complete": bool(done),
+         "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "parts": parts}
+    out = out or os.path.join(ROOT, "site", "data")
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, f"catalog-{car['slug']}.json"), "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+    return d
+
+
 def record_closings(cars, most=4, path=DB):
     """Called at the end of the hourly run: the cars checked longest ago, if not checked in the last 20 hours.
     A problem here must never stop the site updating."""
@@ -165,10 +273,12 @@ def record_closings(cars, most=4, path=DB):
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
         due = sorted((c for c in cars if seen.get(c["slug"], "") < cutoff), key=lambda c: seen.get(c["slug"], ""))[:most]
     except Exception as e:
-        print(f"Closing prices not saved: {e}", file=sys.stderr); return
+        print(f"Closing prices not saved: {e}", file=sys.stderr); return set()
+    touched = set()
     for car in due:
         try:
             print(f"[{car['slug']}] {new_sales(car, path=path)} closing prices checked")
+            touched.add(car["slug"])
         except Exception as e:
             print(f"  [{car['slug']}] closing prices not saved: {e}", file=sys.stderr)
     try:
@@ -177,6 +287,7 @@ def record_closings(cars, most=4, path=DB):
         print(f"Price history: {n} closing prices across {k} cars")
     except Exception as e:
         print(f"Price history count failed: {e}", file=sys.stderr)
+    return touched
 
 
 def collect(car, queries, budget=3000, delay=3.0):

@@ -13,3 +13,4 @@ radar.log
 # Price history database, too big for the repo
 cache/history.db*
 cache/rare_tr.json
+cache/catalog/

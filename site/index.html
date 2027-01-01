@@ -34,6 +34,7 @@
 .cr{font:400 10px var(--mono);color:var(--faint);padding:0 16px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-6px}
 .credits{font-size:12px;color:var(--mute);columns:2 300px;padding-top:10px}.credits a{color:var(--mute)}.credits div{break-inside:avoid;padding:2px 0}
 details.note summary{cursor:pointer}
+.catlink{display:flex;justify-content:space-between;color:var(--ink);text-decoration:none;font-weight:500;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}.catlink:hover{border-color:#cfcfcf}
 </style>
 </head>
 <body data-page="home">
@@ -45,6 +46,7 @@ details.note summary{cursor:pointer}
       <div class="live"><span>● Live lots</span><span class="num" id="livect">–</span></div>
       <label class="find"><input id="q" type="search" placeholder="Find a car" aria-label="Find a car"><span aria-hidden="true">→</span></label>
       <nav class="nav" id="makers" aria-label="Maker"></nav>
+      <a class="catlink" href="catalog.html">Sold parts catalog <span aria-hidden="true">→</span></a>
       <div class="foot">
         <div class="lbl">Update cycle</div>
         <div class="fl"><span>Every car</span><span>Hourly</span></div>
