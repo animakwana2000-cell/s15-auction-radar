@@ -202,7 +202,7 @@ def hourly(cars, until=None, path=DB, out=None):
         print(f"Older sales not saved: {e}", file=sys.stderr)
     keep = os.path.join(os.path.dirname(path), "catalog")  # cache/ survives between GitHub runs; site/data/ does not
     for car in cars:
-        if car["slug"] in touched or (car["slug"] in have_sales(path) and not os.path.exists(os.path.join(keep, f"catalog-{car['slug']}.json"))):
+        if car["slug"] in touched or (car["slug"] in have_sales(path) and not os.path.exists(os.path.join(keep, "sales", car["slug"]))):
             try:
                 write_catalog(car, path, keep)
             except Exception as e:
@@ -229,16 +229,24 @@ MORE_PARTS = [(n, re.compile(r)) for n, r in [
 # Maker part numbers: Nissan, Toyota, Mitsubishi style 12345-AB123 (PARTNO) is enough to tell two parts apart
 
 
+PHOTOS = "https://auc-pctr.c.yimg.jp/i/auctions.c.yimg.jp/images.auctions.yahoo.co.jp/image/"  # cut from file, put back by part.html
+
+
+def brand_file(brand):  # part.html builds the same name
+    return re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-") or "none"
+
+
 def write_catalog(car, path=DB, out=None):
-    """Every kind of part sold for one car: how many, and the average closing price. Totals only, no listings."""
+    """Every kind of part sold for one car: how many, and the average closing price (catalog-<car>.json),
+    plus the sales behind each row, one file per brand (sales/<car>/<brand>.json)."""
     import scrape as S
     label = {p[0]: (p[1], p[2]) for p in S.PARTS}
     keys = [(n, [re.compile(r"(?<![a-z])" + re.escape(k) + r"(?![a-z])") if k.isascii() else re.compile(re.escape(k)) for k in ks]) for n, ks in S.BRANDS]
     spec = re.compile(car.get("spec") or car["rel"])
     con = connect(path)
-    rows = con.execute("SELECT title, part, price, end_time FROM lots WHERE car=? AND status='sold' AND junk=0 AND bulk=0 AND part<>'car' AND price>0", (car["slug"],)).fetchall()
-    g, unsorted = [], 0
-    for title, part, price, end in rows:
+    rows = con.execute("SELECT title, part, price, end_time, id, bids, cond, is_store, photo FROM lots WHERE car=? AND status='sold' AND junk=0 AND bulk=0 AND part<>'car' AND price>0", (car["slug"],)).fetchall()
+    g, sales, english = [], {}, S.load("translations.json", {})  # titles the live radar already translated
+    for title, part, price, end, aid, bids, cond, store, photo in rows:
         t = re.split(r"[\[({【『<(]? ?検索", S.norm(title))[0]  # words after "検索" (search) are bait
         if not spec.search(t):
             continue
@@ -248,7 +256,9 @@ def write_catalog(car, path=DB, out=None):
         found = [n for n, rxs in keys if any(rx.search(t) for rx in rxs)]
         brand = next((b for b in found if b != "Genuine (OEM)"), found[0] if found else "")
         m = PARTNO.search(t)
-        g.append((kind, group, brand, f"{m.group(1)}-{m.group(2).upper()}" if m else "", price, datetime.fromisoformat(end).astimezone(timezone.utc).isoformat()[:10]))
+        no, day = f"{m.group(1)}-{m.group(2).upper()}" if m else "", datetime.fromisoformat(end).astimezone(timezone.utc).isoformat()[:10]
+        g.append((kind, group, brand, no, price, day))
+        sales.setdefault(brand, []).append([kind, no, aid, title, english.get(title, ""), price, bids or 0, day, S.COND.get(cond, ""), store or 0, (photo or "").replace(PHOTOS, "")])
     con.execute("CREATE TEMP TABLE c(kind TEXT, grp TEXT, brand TEXT, no TEXT, price INT, day TEXT)")
     con.executemany("INSERT INTO c VALUES(?,?,?,?,?,?)", g)
     parts = con.execute("""SELECT kind, grp, brand, no, COUNT(*), CAST(ROUND(AVG(price)) AS INT), MIN(price), MAX(price), MAX(day)
@@ -262,6 +272,12 @@ def write_catalog(car, path=DB, out=None):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, f"catalog-{car['slug']}.json"), "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+    folder = os.path.join(out, "sales", car["slug"])
+    os.makedirs(folder, exist_ok=True)
+    for brand, rows in sales.items():
+        rows.sort(key=lambda r: r[7], reverse=True)
+        with open(os.path.join(folder, brand_file(brand) + ".json"), "w", encoding="utf-8") as f:
+            json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     return d
 
 

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Part sales · RAKU</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="frame.css?v=7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#fafafa">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RAKU">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style>
+.fld{display:block;font-size:12.5px;color:var(--mute)}
+.fld .in{display:block;width:100%;margin-top:5px;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:400 14px Inter,sans-serif;background:#fff;min-height:38px}
+.side .note{font-size:12px;color:var(--mute);margin:0}
+.main{padding-bottom:40px}
+.intro{color:var(--mute);margin:6px 0 18px;max-width:64ch}
+.stats{display:flex;flex-wrap:wrap;gap:10px 34px;margin:0 0 22px}
+.stats div{font-size:12.5px;color:var(--mute)}
+.stats b{display:block;font-size:22px;font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.s{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;color:var(--ink);text-decoration:none}
+.s:hover{border-color:#bdbdbd}
+.s .ph{aspect-ratio:4/3;background:var(--well);display:grid;place-items:center;color:var(--mute);font-size:13px}
+.s img{width:100%;height:100%;object-fit:cover;display:block}
+.s .b{padding:12px 14px 14px}
+.pr{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
+.pr small{font:400 12px var(--mono);color:var(--mute);margin-left:6px}
+.m{font-size:12.5px;color:var(--mute);margin:3px 0 7px}
+.t{font-size:13.5px;line-height:1.4}
+.ctr{text-align:center;padding:22px 0}
+.btn{border:0;background:var(--ink);color:#fff;border-radius:999px;padding:11px 22px;font:500 14px Inter,sans-serif;cursor:pointer}
+@media(max-width:860px){.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.body{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="host" data-host></div><div class="tclock"><kbd>⌘K</kbd><span class="tz" id="local">LOCAL --:--</span><span class="tz" id="tokyo">TOKYO --:--</span><span class="fxr" id="fxr" title="Yen to dollar, refreshed every hour">¥10,000 = $--</span></div></div>
+  <div class="body">
+  <aside class="side" aria-label="Part sales">
+    <a class="brand" id="back" href="catalog.html"><div class="logo" aria-hidden="true">落</div><div><div class="bn" data-name></div><div class="bs">← Back to catalog</div></div></a>
+    <label class="fld">Sort sales by<select class="in" id="sort"><option value="new">Newest first</option><option value="hi">Highest price</option><option value="lo">Lowest price</option><option value="bids">Most bids</option></select></label>
+    <p class="note">These are the sales counted for this row in the catalog. Links open Yahoo’s sold listings in Japanese. Yahoo removes sales after about 180 days, so older links stop working.</p>
+  </aside>
+  <main class="main">
+    <div class="head"><h2 id="title">Part sales</h2><span class="era num" id="sub"></span></div>
+    <p class="intro" id="intro">Loading sales…</p>
+    <div class="stats" id="stats"></div>
+    <div id="out"></div>
+  </main>
+  </div>
+</div>
+<script src="frame.js?v=3"></script>
+<script type="module" src="auth.js?v=2"></script>
+<script src="app.js?v=1"></script>
+<script>
+const PRE='https://auc-pctr.c.yimg.jp/i/auctions.c.yimg.jp/images.auctions.yahoo.co.jp/image/';
+const $=i=>document.getElementById(i), P=new URLSearchParams(location.search);
+const car=P.get('car')||'s15', brand=P.get('brand')||'', kind=P.get('part')||'', no=P.get('no')||'';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const file=b=>b.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'none';
+let L=null,fx=0,shown=60;
+const usd=y=>{const d=y*fx;return '$'+(d<10?d.toFixed(2):Math.round(d).toLocaleString('en-US'))}, yen=y=>'¥'+y.toLocaleString('en-US');
+const day=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+// An ended auction's own page is hidden from visitors, so link to Yahoo's sold listings for that exact title
+const sold=t=>'https://auctions.yahoo.co.jp/closedsearch/closedsearch?'+new URLSearchParams({p:t,va:t}).toString().replace(/'/g,'%27');
+const SORT={new:(a,b)=>a[7]<b[7]?1:a[7]>b[7]?-1:0,hi:(a,b)=>b[5]-a[5],lo:(a,b)=>a[5]-b[5],bids:(a,b)=>b[6]-a[6]};
+const guest=()=>!(window.RAKU&&RAKU.user);
+const label=(brand?(brand==='Genuine (OEM)'?'Factory (OEM)':brand)+' · ':'')+(kind||'Part sales');
+$('title').textContent=label; $('sub').textContent=no?'Part no. '+no:brand?'':'No brand named'; document.title=label+' · RAKU';
+$('back').href='catalog.html?'+new URLSearchParams({car,b:brand||'none'});
+function draw(){
+  if(!L)return;
+  if(!L.length){$('intro').textContent='No sales found for this part. Go back to the catalog and pick another.';return}
+  const pr=L.map(x=>x[5]), g=guest();
+  $('intro').textContent='Sold on Yahoo! Auctions Japan, '+day(L.reduce((m,x)=>x[7]<m?x[7]:m,L[0][7]))+' to '+day(L.reduce((m,x)=>x[7]>m?x[7]:m,L[0][7]))+'.';
+  $('stats').innerHTML=[['Sold',L.length.toLocaleString()],['Average closing price',usd(Math.round(pr.reduce((a,b)=>a+b,0)/pr.length))],['Lowest',usd(Math.min(...pr))],['Highest',usd(Math.max(...pr))]].map(([a,b])=>`<div><b>${b}</b>${a}</div>`).join('');
+  $('sort').disabled=g;
+  if(g){$('out').innerHTML='<div class="ctr"><p class="intro" style="margin-inline:auto">Create a free account to see every sale behind these numbers.</p><button class="btn" id="join">Create free account</button></div>';return}
+  const a=[...L].sort(SORT[$('sort').value]);
+  $('out').innerHTML='<div class="gr">'+a.slice(0,shown).map(x=>`<a class="s" href="${esc(sold(x[3]))}" target="_blank" rel="noopener"><div class="ph">${x[10]?`<img loading="lazy" src="${esc(x[10].startsWith('http')?x[10]:PRE+x[10])}" alt="">`:'No photo'}</div><div class="b"><div class="pr">${usd(x[5])}<small>${yen(x[5])}</small></div><div class="m">${day(x[7])} · ${x[6]} bid${x[6]===1?'':'s'}${x[8]?' · '+esc(x[8]):''} · ${x[9]?'Store':'Private seller'}</div><div class="t"${x[4]?` title="${esc(x[3])}"`:' lang="ja"'}>${esc(x[4]||x[3])}</div></div></a>`).join('')+'</div>'
+    +(a.length>shown?`<div class="ctr"><button class="btn" id="more">Show more (${(a.length-shown).toLocaleString()} left)</button></div>`:'');
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='join')RAKU.gate('Create a free account to see these sales'); else if(b.id==='more'){shown+=60;draw()}});
+document.addEventListener('error',e=>{if(e.target.tagName==='IMG'&&e.target.closest('.ph'))e.target.replaceWith('Photo removed')},true);
+$('sort').addEventListener('change',()=>{shown=60;draw()});
+document.addEventListener('raku-auth',draw);
+Promise.all([fetch('cars.json',{cache:'no-store'}).then(r=>r.json()),fetch('data/sales/'+encodeURIComponent(car)+'/'+file(brand)+'.json',{cache:'no-store'}).then(r=>r.status===404?[]:r.ok?r.json():Promise.reject())])
+ .then(([c,d])=>{fx=c.fx.usd;const n=c.cars.find(x=>x.slug===car);if(n&&!$('sub').textContent)$('sub').textContent=n.name;else if(n)$('sub').textContent=n.name+' · '+$('sub').textContent;
+   L=d.filter(x=>x[0]===kind&&x[1]===no);draw()})
+ .catch(()=>{$('intro').textContent='The sales did not load. Refresh to try again.'});
+</script>
+</body>
+</html>
