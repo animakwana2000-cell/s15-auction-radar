@@ -384,7 +384,6 @@ def sweep_car(car, tcache, fx, qcache):
         print(f"  [{slug}] no listings fetched; keeping the previous data.", file=sys.stderr)
         return None
 
-    history.record_live(items.values(), car)  # price history; prints and carries on if it fails
     translate([i["title"] for i in sorted(items.values(), key=lambda i: -(i.get("watchCount") or 0))], tcache)
     ids = sorted(items, key=lambda a: items[a].get("endTime", ""))
     pos = {}
@@ -508,6 +507,8 @@ def main():
             ok += 1
             print(f"[{car['slug']}] {d['meta']['count']} listings in {time.time() - t0:.0f}s")
     publish()
+    if time.time() - start < RUN_BUDGET:  # a slow run skips this; the cars stay due for the next one
+        history.record_closings(CARS)
     if not any(os.path.exists(os.path.join(OUT, c["slug"] + ".json")) for c in CARS):
         print("No data for any car.", file=sys.stderr); sys.exit(1)
     print(f"Done: {ok}/{len(todo)} cars updated, 1 JPY = {fx['usd']} USD")

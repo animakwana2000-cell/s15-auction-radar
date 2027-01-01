@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""RAKU price history: every lot in one SQLite table, one row per auction.
+"""RAKU price history: closing prices only, one row per sold auction (status 'sold').
 
-  live sweep  -> record_live()   status 'live', last seen price
-  sold pages  -> python3 history.py collect s15   status 'sold', final price
+  hourly run  -> record_closings()   each car's new sales, checked about once a day
+  by hand     -> python3 history.py collect s15   180 days of sales for the collector brands
+
+Running bids are never saved. Rows with status 'live' are leftovers from Dec 30, 2026 to Jan 1, 2027,
+when the last seen bid was stored; reports ignore them, and a lot that sells is overwritten as 'sold'.
 
 Nothing is filtered out when saving: stores, bulk lots and multi-car titles are flagged instead,
 because a store sale still proves a part changed hands. Reports filter in SQL.
 """
 import json, os, re, sqlite3, sys, time, urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(ROOT, "cache", "history.db")
@@ -23,6 +26,7 @@ CREATE TABLE IF NOT EXISTS lots(
 CREATE INDEX IF NOT EXISTS lots_car ON lots(car, status, part);
 CREATE TABLE IF NOT EXISTS pages(
   car TEXT, query TEXT, b INTEGER, got INTEGER, total INTEGER, at TEXT, PRIMARY KEY(car, query, b));
+CREATE TABLE IF NOT EXISTS closings(car TEXT PRIMARY KEY, newest TEXT, checked TEXT);
 """
 COLS = ("id car title status price start_price buy_now bids watchers views end_time cond category part brands photo "
         "is_store retail bulk junk chassis first_seen last_seen").split()
@@ -112,14 +116,6 @@ def record(items, car, status, path=DB):
         con.close()
 
 
-def record_live(items, car):
-    """Called by the hourly sweep. A database problem must never stop the site updating."""
-    try:
-        record(items, car, "live")
-    except Exception as e:
-        print(f"  [{car['slug']}] price history not saved: {e}", file=sys.stderr)
-
-
 def sold_page(q, b):
     import scrape as S
     u = "https://auctions.yahoo.co.jp/closedsearch/closedsearch?" + urllib.parse.urlencode(
@@ -130,6 +126,57 @@ def sold_page(q, b):
         return None, None
     L = json.loads(m.group(1))["props"]["pageProps"]["initialState"]["search"]["items"]["listing"]
     return L.get("items") or [], L.get("totalResultsAvailable")
+
+
+def new_sales(car, pages=8, delay=3.0, path=DB):
+    """Save one car's sales since the last check. Yahoo lists sales newest first."""
+    import scrape as S
+    con = connect(path)
+    last = (con.execute("SELECT newest FROM closings WHERE car=?", (car["slug"],)).fetchone() or [None])[0]
+    con.close()
+    # Look 6 hours further back than last time, in case a sale was listed late
+    stop = datetime.fromisoformat(last) - timedelta(hours=6) if last else None
+    rel, bad = re.compile(car["rel"]), re.compile(car["bad"]) if car.get("bad") else None
+    newest, saved, caught_up = last, 0, False
+    for n in range(pages):
+        items, total = sold_page(car["q"], 1 + 50 * n)
+        if items is None:
+            raise RuntimeError("sold listings did not load")  # 'newest' stays put, so the next try covers the gap
+        ends = [datetime.fromisoformat(i["endTime"]) for i in items if i.get("endTime")]
+        keep = [i for i in items if rel.search(S.norm(i.get("title"))) and not (bad and bad.search(S.norm(i.get("title"))))]
+        record(keep, car, "sold", path); saved += len(keep)
+        if n == 0 and ends: newest = max(ends).isoformat()
+        if not items or 50 * (n + 1) >= (total or 0) or (stop and ends and min(ends) < stop):
+            caught_up = True; break
+        time.sleep(delay)
+    if last and not caught_up:
+        print(f"  [{car['slug']}] more than {50 * pages} sales since the last check; some were missed", file=sys.stderr)
+    con = connect(path)
+    with con: con.execute("INSERT OR REPLACE INTO closings VALUES(?,?,?)", (car["slug"], newest, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    con.close()
+    return saved
+
+
+def record_closings(cars, most=4, path=DB):
+    """Called at the end of the hourly run: the cars checked longest ago, if not checked in the last 20 hours.
+    A problem here must never stop the site updating."""
+    try:
+        con = connect(path); seen = dict(con.execute("SELECT car, checked FROM closings")); con.close()
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat(timespec="seconds")
+        due = sorted((c for c in cars if seen.get(c["slug"], "") < cutoff), key=lambda c: seen.get(c["slug"], ""))[:most]
+    except Exception as e:
+        print(f"Closing prices not saved: {e}", file=sys.stderr); return
+    for car in due:
+        try:
+            print(f"[{car['slug']}] {new_sales(car, path=path)} closing prices checked")
+        except Exception as e:
+            print(f"  [{car['slug']}] closing prices not saved: {e}", file=sys.stderr)
+    try:
+        con = connect(path)
+        n, k = con.execute("SELECT COUNT(*), COUNT(DISTINCT car) FROM lots WHERE status='sold'").fetchone(); con.close()
+        print(f"Price history: {n} closing prices across {k} cars")
+    except Exception as e:
+        print(f"Price history count failed: {e}", file=sys.stderr)
 
 
 def collect(car, queries, budget=3000, delay=3.0):
