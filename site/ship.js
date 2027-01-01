@@ -3,27 +3,32 @@
    - Duty: Japan-built auto parts 15% total; cars built 25+ calendar years before entry 12.5%; newer cars 15%.
      (airliftusa.com/tariff-updates/japan, cargotransinc.com/blog/japan-tariffs, wcshipping.com duty guide)
    - Customs fees, Oct 2026 to Sep 2027: 0.3464% of value, min $34.58, max $670.86; $2.77 at $2,500 or less; harbor fee 0.125%.
-   - Car carrier: West Coast Shipping, Yokohama to port, Nov 8 2026. Shared container: Gateway Lines Asia averages, Nov 2 2026.
+   - Car carrier: West Coast Shipping, Yokohama to port, Nov 8 2026. 
    - Mail: Japan Post zone 4, EMS and surface parcels, with its US size limits (EMS 1.5 m and 2.75 m length plus girth;
      surface 1.05 m and 2 m; both 30 kg). Mail over $2,500 needs a formal customs entry, so it is left out.
    - Courier: 10,000 yen plus 480 per volume kg (L x W x H / 5000) or 1,000 per real kg, whichever is more. Checked against
      Buyee's North America samples (bumper 90,278 yen, muffler 41,630, tire 20,247, bicycle 122,485) and OPUS JDM's FedEx
      bills (4 wheels $450 and $652, coilovers $221).
-   - Group container: JDM Part Finder, $250 flat plus $75 handling per item, to its Los Angeles warehouse. */
+   - Container ship, same formula for every port: $75 handling + $250 x (container price to that port / container price
+     Yokohama to Los Angeles), per item. $250 + $75 is JDM Part Finder's published Los Angeles rate. Container prices are
+     Warp's 40 ft lanes from Tokyo, Yokohama, Osaka and Kobe, Dec 31 2026 (wearewarp.com/shipping-from-japan-to-the-us).
+     Seattle uses the Los Angeles price: Warp's only Seattle price was for a much faster sailing, and Gateway Lines
+     (Dec 7 2026) lists the same container price for Seattle, Oakland and Long Beach. */
 {
 const RATES = {
   checked: 'January 1, 2027', part: .15, oldCar: .125, newCar: .15,
   mpf: .003464, mpfMin: 34.58, mpfMax: 670.86, mpfSmall: 2.77, hmf: .00125,
-  carPaper: 400, partPaper: 300, smallPaper: 175, // customs broker and filing: car, part, part worth $2,500 or less
-  lclExtra: 300,                           // each cubic meter after the first (our estimate)
+  carPaper: 400,                          // customs broker, import filing and bond
+
   airBase: 10000, airVol: 480, airKg: 1000, // yen, courier
-  group: 325                               // group container to Los Angeles, per item (we count one per cubic meter)
+  handling: 75, share: 250, base: 5953     // container ship, per item: see above
 };
 const EMS = [[.5,3900],[.6,4180],[.7,4460],[.8,4740],[.9,5020],[1,5300],[1.25,5990],[1.5,6600],[1.75,7290],[2,7900],[2.5,9100],[3,10300],[3.5,11500],[4,12700],[4.5,13900],[5,15100],[5.5,16300],[6,17500]];
 const seaMail = kg => { const k = Math.max(1, Math.ceil(kg)); return k <= 10 ? 1900 + 700 * k : 8900 + 600 * (k - 10); };
 const ems = kg => { for (const [k, y] of EMS) if (kg <= k) return y; return 17500 + (Math.ceil(kg) - 6) * 2400; };
 
 // [id, name, price per car, days at sea, whose price it borrows if the shipper lists none]
+const LA = [6063, 5953, 6080, 6135], NY = [7712, 7712, 7712, 7712], MIA = [7749, 7638, 7804, 7809], BAL = [7548, 7537, 7548, 7548], HOU = [7525, 7525, 7525, 7525];
 const PORTS = {
   car: {
     from: [['Used most for car exports', ['Yokohama', 'Nagoya', 'Sakai-Senboku (Osaka)', 'Kawasaki', 'Kobe']],
@@ -34,9 +39,10 @@ const PORTS = {
   },
   part: {
     from: [['Container ports', ['Tokyo', 'Yokohama', 'Nagoya', 'Osaka', 'Kobe', 'Hakata (Fukuoka)', 'Shimizu', 'Moji (Kitakyushu)']]],
-    to: [['West Coast', [['Los Angeles, CA', 630, 21], ['Long Beach, CA', 630, 21], ['Oakland, CA', 630, 21], ['Seattle, WA', 630, 21], ['Tacoma, WA', 630, 21]]],
-      ['East Coast', [['Jacksonville, FL', 774, 35], ['Miami, FL', 774, 35], ['Port Everglades, FL', 774, 35], ['Savannah, GA', 774, 35], ['Charleston, SC', 774, 35], ['Norfolk, VA', 774, 35], ['Baltimore, MD', 774, 35], ['Philadelphia, PA', 774, 35], ['New York / New Jersey', 774, 35], ['Boston, MA', 774, 35]]],
-      ['Gulf and Hawaii', [['Houston, TX', 774, 35, 'East Coast'], ['New Orleans, LA', 774, 35, 'East Coast'], ['Mobile, AL', 774, 35, 'East Coast'], ['Tampa, FL', 774, 35, 'East Coast'], ['Honolulu, HI', 630, 0, 'West Coast']]]]
+    // [name, 40 ft container price from [Tokyo, Yokohama, Osaka, Kobe], days at sea, whose price it borrows]
+    to: [['West Coast', [['Los Angeles, CA', LA, 21], ['Long Beach, CA', LA, 21], ['Oakland, CA', [5689, 5579, 5706, 5761], 21], ['Seattle, WA', LA, 21, 'Los Angeles'], ['Tacoma, WA', LA, 21, 'Los Angeles']]],
+      ['East Coast', [['Jacksonville, FL', [7673, 7588, 7673, 7673], 35], ['Miami, FL', MIA, 35], ['Port Everglades, FL', MIA, 35, 'Miami'], ['Savannah, GA', [7323, 7323, 7323, 7323], 35], ['Charleston, SC', [7210, 7210, 7210, 7210], 35], ['Norfolk, VA', BAL, 35, 'Baltimore'], ['Baltimore, MD', BAL, 35], ['Philadelphia, PA', NY, 35, 'New York'], ['New York / New Jersey', NY, 35], ['Boston, MA', NY, 35, 'New York']]],
+      ['Gulf and Hawaii', [['Houston, TX', HOU, 35], ['New Orleans, LA', HOU, 35, 'Houston'], ['Mobile, AL', HOU, 35, 'Houston'], ['Tampa, FL', MIA, 35, 'Miami'], ['Honolulu, HI', LA, 0, 'Los Angeles']]]]
   }
 };
 // name: [length, width, height in cm packed, kg, boxes]. Bumper, exhaust and tire sizes are Buyee's; the rest are typical boxes.
@@ -48,29 +54,30 @@ const PARTS = {
 };
 
 // Every way to send a part, cheapest first: { k: air | mail | port, label, sub, cost, broker, note }
-function ways(size, price, to, fx) {
+function ways(size, price, to, fx, from = 'Yokohama') {
   const [l, w, h, kg, n = 1] = size, d = [l, w, h].sort((a, b) => b - a), girth = d[0] + 2 * (d[1] + d[2]);
   const out = [], small = price <= 2500, m3 = l * w * h * n / 1e6;
   if (small && kg <= 30 && d[0] <= 105 && girth <= 200) out.push({ k: 'mail', label: 'Sea mail to your door', sub: 'Usually 2 to 3 months', cost: seaMail(kg) * n * fx, note: 'Not every buying service offers Japan Post to the US. Buyee didn’t as of November 2026.' });
   if (small && kg <= 30 && d[0] <= 150 && girth <= 275) out.push({ k: 'air', label: 'Express mail to your door', sub: 'Usually 1 to 2 weeks', cost: ems(kg) * n * fx, note: 'Not every buying service offers Japan Post to the US. Buyee didn’t as of November 2026.' });
   if (kg <= 70) out.push({ k: 'air', label: 'Courier to your door', sub: 'Usually 1 to 2 weeks', cost: (RATES.airBase + Math.max(RATES.airVol * l * w * h / 5000, RATES.airKg * kg)) * n * fx });
-  if (to[0] === 'Los Angeles, CA') out.push({ k: 'port', label: 'Group container to Los Angeles', sub: '4 to 8 weeks, warehouse pickup', cost: RATES.group * Math.max(1, Math.ceil(m3)), broker: 0, note: 'Flat rate from one parts importer, who also charges a 10% service fee. Ask first for anything as heavy as an engine.' });
-  else out.push({ k: 'port', label: `Shared container to ${to[0]}`, sub: `${to[2] ? `About ${to[2]} days at sea, plus` : 'Allow'} a week or two to load and unload`, cost: to[1] + (Math.max(1, m3, kg * n / 1000) - 1) * RATES.lclExtra, broker: small ? RATES.smallPaper : RATES.partPaper });
-  return out.sort((a, b) => a.cost + (a.broker || 0) - b.cost - (b.broker || 0));
+  const lane = to[1][Math.max(0, ['Tokyo', 'Yokohama', 'Osaka', 'Kobe'].indexOf(from))];
+  out.push({ k: 'port', label: `Container ship to ${to[0]}`, sub: `${to[2] ? `About ${to[2]} days at sea, plus` : 'Allow'} 1 to 3 weeks to load and unload`,
+    cost: (RATES.handling + RATES.share * lane / RATES.base) * Math.max(1, Math.ceil(m3)),
+    note: (to[0] === 'Los Angeles, CA' ? 'One parts importer publishes this rate to its Los Angeles warehouse and adds a 10% service fee.' : 'Assumes your part shares a container with other buyers’ parts. Only Los Angeles has a published rate for that; this adjusts it by the container price to your port. A small load booked on its own can run $800 to $950.') + (kg > 100 ? ' Ask first for anything this heavy.' : '') });
+  return out.sort((a, b) => a.cost - b.cost);
 }
 
 const calc = window.RAKU_SHIP = { RATES, PORTS, PARTS, ems, seaMail, ways,
-  run({ car, price, year, size, mode = 'auto', to, fx, now = new Date().getFullYear() }) {
+  run({ car, price, year, size, mode = 'auto', from, to, fx, now = new Date().getFullYear() }) {
     const lines = [], out = { lines, warn: [], others: [] };
     let way;
     if (car) way = { k: 'port', label: `Car carrier to ${to[0]}`, sub: to[2] ? `About ${to[2]} days at sea` : 'Ask for a sailing time', cost: to[1], broker: RATES.carPaper };
     else {
-      const all = ways(size, price, to, fx);
+      const all = ways(size, price, to, fx, from);
       way = all.find(x => mode === 'auto' || x.k === mode);
       if (!way) { way = all[0]; out.warn.push(mode === 'mail' ? 'This is too big, heavy or valuable for sea mail, so this is the next cheapest way.' : 'This is too heavy to fly at these rates, so this is the next cheapest way.'); }
       const seen = new Set([way.k]);
       out.others = all.filter(x => !seen.has(x.k) && seen.add(x.k));
-      if (to[0] !== 'Los Angeles, CA') out.others.push(...ways(size, price, ['Los Angeles, CA'], fx).filter(x => x.k === 'port'));
     }
     const sea = way.k === 'port';
     const rate = !car ? RATES.part : now - year >= 25 ? RATES.oldCar : RATES.newCar;
@@ -94,7 +101,7 @@ if (root) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
   const near = /Los_Angeles|Vancouver|Phoenix|Tijuana/.test(tz) ? 'Long Beach, CA' : 'Jacksonville, FL';
   let kept = {}; try { kept = JSON.parse(localStorage.getItem('raku-ship')) || {}; } catch {}
-  const st = { from: kept.from || 'Yokohama', car: kept.car || kept.to || near, part: kept.part || 'Los Angeles, CA' };
+  const st = { from: kept.from || 'Yokohama', car: kept.car || kept.to || near, part: kept.part || near };
   const prices = { car: 15000, part: 300 };
   let fx = .00615, was = null;
   const css = document.createElement('style');
@@ -124,7 +131,7 @@ if (root) {
 <details id="shDet"><summary>Size and weight</summary><div class="shd">${[['L', 'Length (cm)'], ['W', 'Width (cm)'], ['H', 'Height (cm)'], ['K', 'Weight (kg)']].map(([k, t]) => `<label>${t}<input id="sh${k}" type="number" min="1" step="any" inputmode="decimal"></label>`).join('')}</div><p class="shn" id="shBox"></p></details>
 </form><div class="shr"><dl id="shLines"></dl><div class="sht"><span>Estimated total</span><b id="shTotal" aria-live="polite"></b></div><p class="shw" id="shOther"></p><div id="shWarn"></div>
 <p class="shx" id="shNot"></p>
-<p class="shx">Rough estimate, not a quote. Rates checked ${RATES.checked}; tariffs can change before your order arrives. Sources: <a href="https://airliftusa.com/tariff-updates/japan" rel="noopener">tariffs</a>, <a href="https://www.wcshipping.com/blog/japan-to-usa-car-shipping-ports-timelines-container-vs-roro" rel="noopener">car shipping</a>, <a href="https://gatewaylines.com/news/november-2026-lcl-rates-us-subtitle" rel="noopener">containers</a>, <a href="https://jdm-part-finder-one.vercel.app/terms" rel="noopener">group container</a>, <a href="https://www.post.japanpost.jp/send/oversea/charge/list-ems/zone4_en.html" rel="noopener">express mail</a>, <a href="https://www.post.japanpost.jp/send/oversea/charge/list-parcel/zone4_en.html" rel="noopener">sea mail</a>, <a href="https://buyee.jp/helpcenter/guide/large-package?lang=en" rel="noopener">large parts</a>, <a href="https://opusjdm.com/" rel="noopener">real FedEx bills</a>.</p></div></div>`;
+<p class="shx">Rough estimate, not a quote. Rates checked ${RATES.checked}; tariffs can change before your order arrives. Sources: <a href="https://airliftusa.com/tariff-updates/japan" rel="noopener">tariffs</a>, <a href="https://www.wcshipping.com/blog/japan-to-usa-car-shipping-ports-timelines-container-vs-roro" rel="noopener">car shipping</a>, <a href="https://www.wearewarp.com/shipping-from-japan-to-the-us" rel="noopener">container prices by port</a>, <a href="https://jdm-part-finder-one.vercel.app/terms" rel="noopener">parts container rate</a>, <a href="https://www.post.japanpost.jp/send/oversea/charge/list-ems/zone4_en.html" rel="noopener">express mail</a>, <a href="https://www.post.japanpost.jp/send/oversea/charge/list-parcel/zone4_en.html" rel="noopener">sea mail</a>, <a href="https://buyee.jp/helpcenter/guide/large-package?lang=en" rel="noopener">large parts</a>, <a href="https://opusjdm.com/" rel="noopener">real FedEx bills</a>.</p></div></div>`;
   const $ = id => document.getElementById(id), val = id => Math.max(0, parseFloat($(id).value) || 0);
   const find = t => Object.values(PARTS).map(o => o[t]).find(Boolean);
   const isCar = () => $('shType').value === 'car';
@@ -151,12 +158,12 @@ if (root) {
   }
   function draw() {
     const car = isCar(), P = PORTS[car ? 'car' : 'part'];
-    const r = calc.run({ car, price: val('shPrice'), year: val('shYear'), size: ['L', 'W', 'H', 'K'].map(k => val('sh' + k)).concat(boxes), mode: $('shMode').value, to: flat(P.to).find(x => x[0] === $('shTo').value), fx });
+    const r = calc.run({ car, price: val('shPrice'), year: val('shYear'), size: ['L', 'W', 'H', 'K'].map(k => val('sh' + k)).concat(boxes), mode: $('shMode').value, from: $('shFrom').value, to: flat(P.to).find(x => x[0] === $('shTo').value), fx });
     root.querySelectorAll('[data-sea]').forEach(e => e.hidden = !r.sea); $('shAir').hidden = r.sea;
     $('shLines').innerHTML = r.lines.map(([a, n, s]) => `<div><dt>${esc(a)}${s ? `<small>${esc(s)}</small>` : ''}</dt><dd>${usd(n)}</dd></div>`).join('');
     $('shTotal').textContent = usd(r.total);
     $('shOther').hidden = !r.others.length;
-    $('shOther').textContent = 'Other ways: ' + r.others.map(x => `${x.label.replace(' to your door', '').toLowerCase().replace(/ to .*/, '') + (x.k === 'port' ? ' to ' + x.label.split(' to ')[1] : '')} ${usd(x.cost + (x.broker || 0))}`).join(', ') + '.';
+    $('shOther').textContent = 'Other ways: ' + r.others.map(x => `${x.label.replace(' to your door', '').toLowerCase().replace(/ to .*/, '') + (x.k === 'port' ? ' to ' + x.label.split(' to ')[1] : '')} ${usd(x.cost)}`).join(', ') + '.';
     if (r.sea && $('shFrom').value !== 'Yokohama' && car) r.warn.push(`Published prices are from Yokohama. Leaving from ${$('shFrom').value} may cost a little more or less.`);
     $('shWarn').innerHTML = r.warn.map(w => `<p class="shw">${esc(w)}</p>`).join('');
     $('shNot').textContent = 'Not included: ' + (car ? 'pickup and export paperwork in Japan, US port fees, insurance, and getting the car home from the port.' : r.sea ? 'buying-service fees, shipping inside Japan, insurance, and getting it home from the port.' : 'buying-service fees, shipping inside Japan, and insurance.');
