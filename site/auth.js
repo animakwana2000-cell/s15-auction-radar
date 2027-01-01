@@ -75,7 +75,7 @@ if (PREVIEW) {
     const auth = a.getAuth(initializeApp(FIREBASE));
     fb = { auth, signInWithPopup: a.signInWithPopup, signOut: a.signOut, GoogleAuthProvider: a.GoogleAuthProvider };
     a.onAuthStateChanged(auth, u => {
-      RAKU.user = u ? { name: u.displayName, email: u.email, photo: u.photoURL } : null;
+      RAKU.user = u ? { uid: u.uid, name: u.displayName, email: u.email, photo: u.photoURL } : null;
       emit();
     });
   } catch (err) { console.warn('RAKU sign-in failed to load', err); emit(); }

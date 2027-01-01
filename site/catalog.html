@@ -69,12 +69,13 @@ td small{display:block;color:var(--mute);font-size:12.5px}
   </div>
 </div>
 <script src="frame.js?v=3"></script>
-<script type="module" src="auth.js?v=2"></script>
+<script src="garage.js?v=2"></script>
+<script type="module" src="auth.js?v=3"></script>
 <script src="app.js?v=1"></script>
 <script>
 const $=i=>document.getElementById(i), P=new URLSearchParams(location.search);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let D=null,fx=0,cars=[],car=P.get('car')||'s15';
+let D=null,fx=0,cars=[],car=P.get('car')||'';
 const GUEST=20, open=new Set(), NONE='No brand named', OEM='Factory (OEM)';
 const FAM={
  'Body and aero':['Full aero kit','Front bumper / lip','Side skirts','Rear bumper / diffuser','Hood / bonnet','Fenders / widebody','Wing / spoiler','Canards / splitter','Mirrors','Roof spoiler','Trunk','Doors','Grille','Badges / emblems','Bumper (front or rear not stated)','Aero kit','Glass / windows','Wipers','Weatherstrips / moldings'],
@@ -126,6 +127,15 @@ function fill(){
   const from=bs.find(x=>file(x.b===NONE?'':x.b===OEM?'Genuine (OEM)':x.b)===file(P.get('b')==='none'?'':P.get('b')||'-'));
   if(bs[0]){open.clear();open.add((P.get('b')&&from||bs[0]).b)}
 }
+function pick(){
+  const own=GARAGE.cars(), opt=c=>`<option value="${esc(c.slug)}">${esc(c.name)}</option>`, mine=cars.filter(c=>own.includes(c.slug));
+  $('car').innerHTML=mine.length?`<optgroup label="Your garage">${mine.map(opt).join('')}</optgroup><optgroup label="All cars">${cars.filter(c=>!own.includes(c.slug)).map(opt).join('')}</optgroup>`:cars.map(opt).join('');
+  if(car)$('car').value=car;
+}
+// Waits for sign-in to settle, so it opens on your own car
+let begun=false;
+function begin(){if(begun||!cars.length)return;begun=true;if(!cars.some(c=>c.slug===car))car=GARAGE.cars().find(s=>cars.some(c=>c.slug===s))||'s15';load()}
+document.addEventListener('raku-garage',()=>{if(cars.length){pick();begin()}});
 async function load(){
   const c=cars.find(x=>x.slug===car)||{name:car}; $('car').value=car; $('title').textContent=c.name+' sold parts'; $('live').href='radar.html?car='+encodeURIComponent(car);
   D=null;$('out').innerHTML='';$('headct').textContent='';$('intro').textContent='Loading sales…';
@@ -152,8 +162,7 @@ $('car').addEventListener('change',()=>{car=$('car').value;P.delete('b');history
 $('q').addEventListener('input',draw);['brand','fam','sort'].forEach(i=>$(i).addEventListener('change',draw));
 document.addEventListener('raku-auth',()=>{draw();jump()});
 fetch('cars.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{cars=d.cars;fx=d.fx.usd;
-  $('car').innerHTML=cars.map(c=>`<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join('');
-  if(!cars.some(c=>c.slug===car))car='s15';load()}).catch(()=>{$('intro').textContent='The car list did not load. Refresh to try again.'});
+  pick();if(window.RAKU&&RAKU.ready)begin()}).catch(()=>{$('intro').textContent='The car list did not load. Refresh to try again.'});
 </script>
 </body>
 </html>

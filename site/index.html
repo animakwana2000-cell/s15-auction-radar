@@ -29,11 +29,24 @@
 .meta{display:flex;justify-content:space-between;gap:10px;padding:13px 16px 14px}
 .nm{font-weight:500;font-size:15px;line-height:1.3}
 .sb{font-size:13px;color:var(--mute);margin-top:2px}
-.ct{font-size:14px;color:var(--mute);white-space:nowrap;text-align:right}
+.ct{flex:none;font-size:14px;color:var(--mute);white-space:nowrap;text-align:right}
 .ago{display:block;font:400 11.5px var(--mono);color:var(--faint);margin-top:5px}.ago.old{color:var(--red)}
-.cr{font:400 10px var(--mono);color:var(--faint);padding:0 16px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-6px}
-.credits{font-size:12px;color:var(--mute);columns:2 300px;padding-top:10px}.credits a{color:var(--mute)}.credits div{break-inside:avoid;padding:2px 0}
-details.note summary{cursor:pointer}
+.gh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 14px}
+.gh h3{font-size:20px;font-weight:500;margin:0}
+.gh button,.add button{background:none;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:500 13px Inter,sans-serif;cursor:pointer;white-space:nowrap}
+.gh button:hover,.add button:hover{background:var(--well)}
+#garage{margin:26px 0 34px}
+.add{display:flex;align-items:center;justify-content:space-between;gap:16px;border:1px dashed #cfcfcf;border-radius:12px;padding:16px 18px;color:var(--mute)}
+dialog.garage{width:min(480px,calc(100vw - 32px));text-align:left;padding:26px 24px 20px}
+dialog.garage[open]{display:flex;flex-direction:column;max-height:min(680px,calc(100dvh - 40px))}
+.garage>input{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px;min-height:44px}
+.gl{overflow:auto;flex:1;min-height:120px;margin:12px 0 16px;border:1px solid var(--line);border-radius:12px;padding:4px 14px 10px}
+.gl fieldset{border:0;margin:0;padding:0}.gl legend{font-size:12.5px;color:var(--mute);padding:12px 0 4px}
+.gl label{display:flex;align-items:center;gap:11px;min-height:42px;cursor:pointer;font-size:15px}
+.gl label span{flex:1}.gl small{color:var(--mute);font-size:12.5px;white-space:nowrap}
+.gl input{width:18px;height:18px;accent-color:var(--ink);margin:0;flex:none}.gl p{padding:14px 0 6px;margin:0}
+.gb{display:flex;gap:10px}.gb button{flex:1;border-radius:12px;border:1px solid var(--line);background:#fff;padding:12px;font:500 14.5px Inter,sans-serif;cursor:pointer}
+#gaSave{background:var(--ink);color:#fff;border-color:var(--ink)}#gaSave:disabled{opacity:.4;cursor:default}
 .catlink{display:flex;justify-content:space-between;color:var(--ink);text-decoration:none;font-weight:500;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}.catlink:hover{border-color:#cfcfcf}
 </style>
 </head>
@@ -54,16 +67,17 @@ details.note summary{cursor:pointer}
       </div>
     </aside>
     <main class="main">
+      <section id="garage" aria-label="Your garage" hidden></section>
       <div class="head"><h2 id="title">All cars</h2><span class="era num" id="count"></span></div>
       <p class="lead">Private sellers on <b>Yahoo! Auctions Japan</b>, translated and priced in dollars. Pick a chassis.</p>
       <div id="list"><p class="empty">Loading cars…</p></div>
-      <details class="note" id="credwrap" hidden><summary>Photo credits</summary><div class="credits" id="credits"></div></details>
     </main>
   </div>
-  <div class="foot2"><span>© 2026 <span data-name></span></span><span>Tokyo → Orlando</span></div>
+  <div class="foot2"><span>© 2026 <span data-name></span></span><a href="credits.html" style="color:inherit">Photo credits</a><span>Tokyo → Orlando</span></div>
 </div>
 <script src="frame.js?v=3"></script>
-<script type="module" src="auth.js?v=2"></script>
+<script src="garage.js?v=2"></script>
+<script type="module" src="auth.js?v=3"></script>
 <script src="app.js?v=1"></script>
 <script>
 {
@@ -76,24 +90,30 @@ const ago=iso=>{const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000))
   return m<1?'updated just now':m<60?`updated ${m} min ago`:m<1440?`updated ${Math.round(m/60)} h ago`:`updated ${Math.round(m/1440)} d ago`};
 setInterval(()=>document.querySelectorAll('.ago[data-at]').forEach(e=>{if(e.dataset.at){e.textContent=ago(e.dataset.at);
   e.classList.toggle('old',Date.now()-new Date(e.dataset.at)>3*3600000)}}),60000);
-const card=c=>{
+const card=(c,tag)=>{
   const src=c.cover?(/^(https?:|covers\/)/.test(c.cover)?c.cover:PHOTO+c.cover):'';
   return `<a class="car" href="radar.html?car=${encodeURIComponent(c.slug)}">
-<div class="ph">${src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add('ok')" onerror="this.remove()">`:`<span class="wait">${c.updated?'No photo':'First sweep pending'}</span>`}${c.slug==='s15'?'<span class="tag">Your car</span>':''}</div>
-<div class="meta"><div><div class="nm">${esc(c.name)}</div><div class="sb">${esc(c.engine)} · ${esc(c.years)}</div><span class="ago${c.updated&&Date.now()-new Date(c.updated)>3*3600000?" old":""}" data-at="${esc(c.updated||'')}">${c.updated?ago(c.updated):'not yet'}</span></div><div class="ct num">${c.updated?c.live.toLocaleString()+' live':'Soon'}</div></div>
-${c.credit?`<div class="cr">Photo: ${esc(c.credit.author)}</div>`:''}</a>`};
+<div class="ph">${src?`<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add('ok')" onerror="this.remove()">`:`<span class="wait">${c.updated?'No photo':'First sweep pending'}</span>`}${tag?'<span class="tag">Your car</span>':''}</div>
+<div class="meta"><div><div class="nm">${esc(c.name)}</div><div class="sb">${esc(c.engine)} · ${esc(c.years)}</div><span class="ago${c.updated&&Date.now()-new Date(c.updated)>3*3600000?" old":""}" data-at="${esc(c.updated||'')}">${c.updated?ago(c.updated):'not yet'}</span></div><div class="ct num">${c.updated?c.live.toLocaleString()+' live':'Soon'}</div></div></a>`};
 function draw(){
   const t=q.toLowerCase();
   const byMaker=m=>cars.filter(c=>m==='All'||c.maker===m);
   $('makers').innerHTML=MAKERS.map(m=>`<button data-m="${m}" aria-current="${m===maker}">${m}<span class="num">${byMaker(m).length}</span></button>`).join('');
+  // The garage gets its own section on the full list. Under a maker or a search, your cars just come first.
+  const own=GARAGE.cars(), home=maker==='All'&&!t, yours=own.map(s=>cars.find(c=>c.slug===s)).filter(Boolean);
+  $('garage').hidden=!home||!(window.RAKU&&RAKU.ready);
+  $('garage').innerHTML='<div class="gh"><h3>Your garage</h3>'+(yours.length?'<button data-garage>Edit garage</button></div><div class="grid">'+yours.map(c=>card(c)).join('')+'</div>'
+    :'</div><div class="add"><span>Add your car to keep it at the top.</span><button data-garage>Add your car</button></div>');
   const sel=byMaker(maker).filter(c=>!t||(c.name+' '+c.short+' '+c.engine+' '+c.maker).toLowerCase().includes(t));
   $('title').textContent=t?'Search':maker==='All'?'All cars':maker;
   $('count').textContent=`${sel.length} ${sel.length===1?'car':'cars'}`;
   if(!sel.length){$('list').innerHTML='<p class="empty">No car matches that. Try a chassis code like JZX100 or an engine like 2JZ.</p>';return}
-  const mine=sel.filter(c=>c.slug==='s15'),rest=sel.filter(c=>c.slug!=='s15');
-  $('list').innerHTML=`<div class="grid">${[...mine,...rest].map(card).join('')}</div>`;
+  const mine=sel.filter(c=>own.includes(c.slug)),rest=sel.filter(c=>!own.includes(c.slug));
+  $('list').innerHTML=`<div class="grid">${home?rest.map(c=>card(c)).join(''):mine.map(c=>card(c,true)).join('')+rest.map(c=>card(c)).join('')}</div>`;
 }
-document.addEventListener('click',e=>{const b=e.target.closest('button[data-m]');if(b){maker=b.dataset.m;draw()}});
+document.addEventListener('raku-garage',()=>{if(cars.length)draw()});
+document.addEventListener('click',e=>{if(e.target.closest('[data-garage]')){GARAGE.edit();return}
+  const b=e.target.closest('button[data-m]');if(b){maker=b.dataset.m;draw()}});
 $('q').addEventListener('input',e=>{q=e.target.value.trim();draw()});
 (async()=>{
   try{
@@ -101,9 +121,7 @@ $('q').addEventListener('input',e=>{q=e.target.value.trim();draw()});
     cars=d.cars;
     $('livect').textContent=cars.reduce((a,c)=>a+(c.live||0),0).toLocaleString();
     $('swept').textContent=`${cars.filter(c=>c.updated).length}/${cars.length}`;
-    draw();
-    const cr=cars.filter(c=>c.credit);
-    if(cr.length){$('credwrap').hidden=false;$('credits').innerHTML=cr.map(c=>`<div>${esc(c.name)}: <a href="${esc(c.credit.page)}" rel="noopener">${esc(c.credit.title)}</a> by ${esc(c.credit.author)}, ${esc(c.credit.license)}${c.credit.edited?' (cropped)':''}</div>`).join('')}
+    draw();GARAGE.start(cars);
   }catch(err){$('list').innerHTML=`<p class="empty">Couldn't load the car list (${esc(err.message)}). The next update will republish it.</p>`}
 })();
 }
